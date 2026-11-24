@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from html.parser import HTMLParser
 from typing import Any
@@ -52,12 +53,21 @@ class _ChannelParser(HTMLParser):
             self._current["text"].append(data)
 
 
+_TRAILING_TAG = re.compile(r"\s*\|\s*[A-Za-z]{1,4}\s*$")
+_LEADING_MARKS = re.compile(r"^[^\w$€£(\"'«]+")
+
+
+def clean_post_line(line: str) -> str:
+    """Drops channel decorations: leading emoji/markers and trailing source tags such as '|FJ'."""
+    return _LEADING_MARKS.sub("", _TRAILING_TAG.sub("", line)).strip()
+
+
 def parse_channel_page(info: SourceInfo, html: str) -> list[RawItem]:
     parser = _ChannelParser()
     parser.feed(html)
     items: list[RawItem] = []
     for post in parser.posts:
-        text = "".join(post["text"]).strip()
+        text = "\n".join(clean_post_line(line) for line in "".join(post["text"]).strip().splitlines()).strip()
         if not text:
             continue
         first_line = text.splitlines()[0].strip()

@@ -82,6 +82,14 @@ def test_telegram_web_parse():
     assert item.published_at.isoformat() == "2026-11-24T10:00:12+00:00"
 
 
+def test_channel_post_decorations_are_removed():
+    from tripwire.sources.telegram_web import clean_post_line
+
+    assert clean_post_line("❗ US prepares to raise tariffs on China - WSJ|FJ") == "US prepares to raise tariffs on China - WSJ"
+    assert clean_post_line("🇺🇦 НБУ зберіг облікову ставку") == "НБУ зберіг облікову ставку"
+    assert clean_post_line("$BTC falls 5%") == "$BTC falls 5%"
+
+
 def test_repository_sources_file_is_valid():
     configs = load_source_configs(ROOT / "config" / "sources.toml")
     ids = [info.id for info, _ in configs]

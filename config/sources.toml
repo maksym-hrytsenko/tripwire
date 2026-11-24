@@ -190,14 +190,32 @@ category = "general"
 interval = 30
 weight = 1.0
 
-# --- Public Telegram channels (web preview, no account) ------------------------
-# Fast for breaking headlines. Add channels you trust; examples are disabled.
+# --- Public Telegram channels (web preview t.me/s/<channel>, no account) -------
+# Only channels whose web preview is open work here (@WalterBloomberg has it disabled).
 
 [[source]]
-id = "tg_example"
-name = "Telegram: example channel"
+id = "tg_nbu"
+name = "НБУ (Telegram)"
 kind = "telegram_web"
-channel = "durov"
-interval = 30
-weight = 0.9
-enabled = false
+channel = "nbu_ua"
+interval = 60
+official = true
+weight = 1.2
+group = "official"
+
+[[source]]
+id = "tg_financialjuice"
+name = "FinancialJuice (Telegram)"
+kind = "telegram_web"
+channel = "financialjuice"
+interval = 20
+weight = 1.0
+
+# Template for more channels:
+# [[source]]
+# id = "tg_<name>"
+# name = "<Name> (Telegram)"
+# kind = "telegram_web"
+# channel = "<channel username>"
+# interval = 30
+# weight = 1.0

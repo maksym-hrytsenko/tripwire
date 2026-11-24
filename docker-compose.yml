@@ -8,6 +8,7 @@ services:
     environment:
       DATA_DIR: /app/data
       PROFILE_FILE: /app/config/profile.toml
+      HEALTH_HOST: 0.0.0.0
     volumes:
       - ./data:/app/data
       - ./config/profile.toml:/app/config/profile.toml:ro

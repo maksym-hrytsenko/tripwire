@@ -112,7 +112,9 @@ class App:
             self.db.ping()
         except Exception:
             db_ok = False
-        ok = db_ok and tg_age is not None and tg_age < 180 and poll_age is not None and poll_age < 600
+        starting = time.time() - self.metrics.started_at < 120  # first polls may still be in flight
+        polls_ok = (poll_age is not None and poll_age < 600) or (poll_age is None and starting)
+        ok = db_ok and tg_age is not None and tg_age < 180 and polls_ok
         return ok, {
             "status": "ok" if ok else "degraded",
             "db": db_ok,

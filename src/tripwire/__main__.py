@@ -75,15 +75,18 @@ async def _simulate(args: argparse.Namespace) -> int:
     mismatches = 0
     for d in decisions:
         exp = expected.get(d.title, "?")
-        got = d.severity.key if d.outcome == "alert" else d.outcome
+        scored = d.outcome in ("alert", "below_threshold")
         ok = (
             (exp == "duplicate" and d.outcome == "same_event")
-            or (exp in ("urgent", "important") and got == exp)
-            or (exp in ("info", "ignore") and d.outcome != "alert")
+            or (exp in ("urgent", "important") and scored and d.severity.key == exp)
+            or (exp in ("info", "ignore") and d.severity.key in ("info", "ignore"))
         )
         mismatches += not ok
         print(f"{d.outcome:<16}{d.score:>6}  {d.severity.key:<10}{exp:<10} {'' if ok else '✗ '}{d.title[:80]}")
-    print(f"\n{len(alerts)} alert(s), {mismatches} mismatch(es) against expectations\n")
+    print(
+        f"\n{len(alerts)} alert(s) would be sent (lowest pushed level: {prefs.min_severity}), "
+        f"{mismatches} mismatch(es) against expected severities\n"
+    )
 
     for alert in alerts:
         print("─" * 72)

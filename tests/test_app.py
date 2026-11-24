@@ -38,8 +38,9 @@ def test_app_processes_simulated_news(tmp_path, monkeypatch):
         await app.tg_http.aclose()
 
     run(go())
-    assert len(sender.sent) == 13
-    assert sum(1 for _, silent in sender.sent if not silent) == 8  # urgent ones ring
+    # the example profile is in minimal mode: only urgent alerts, all with sound
+    assert len(sender.sent) == 8
+    assert all(not silent for _, silent in sender.sent)
     ok, details = app.health_status()
     assert details["db"] is True and details["source_last_ok_seconds"] is not None
     assert "tripwire_alerts_urgent_total 8" in app.metrics.render()
