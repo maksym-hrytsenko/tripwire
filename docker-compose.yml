@@ -1,0 +1,23 @@
+services:
+  tripwire:
+    build: .
+    image: tripwire:latest
+    container_name: tripwire
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data
+      PROFILE_FILE: /app/config/profile.toml
+    volumes:
+      - ./data:/app/data
+      - ./config/profile.toml:/app/config/profile.toml:ro
+      - ./config/sources.toml:/app/config/sources.toml:ro
+    ports:
+      - "127.0.0.1:8080:8080"   # health and metrics, local only
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    mem_limit: 256m
+    cpus: 0.5

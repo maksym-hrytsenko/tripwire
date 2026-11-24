@@ -1,0 +1,26 @@
+# systemd unit for running Tripwire without Docker.
+# Install: see docs/DEPLOY.md (expects the code in /opt/tripwire with a virtualenv in /opt/tripwire/.venv).
+[Unit]
+Description=Tripwire news alert bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tripwire
+Group=tripwire
+WorkingDirectory=/opt/tripwire
+EnvironmentFile=/opt/tripwire/.env
+ExecStart=/opt/tripwire/.venv/bin/tripwire run
+Restart=always
+RestartSec=10
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/tripwire/data
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target
