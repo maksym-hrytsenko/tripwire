@@ -1,0 +1,429 @@
+"""Bot commands and inline keyboards. Only the owner's private chat is served; everyone else is ignored."""
+
+from __future__ import annotations
+
+import html
+import logging
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Awaitable, Callable
+
+from ..models import Affects, Alert, NewsItem, Severity
+from ..monitoring.metrics import Metrics
+from ..pipeline.rules import RuleBook
+from ..preferences import Preferences
+from ..sources.base import SourceInfo
+from ..storage import Database, PreferencesStore
+from . import texts
+
+log = logging.getLogger(__name__)
+
+_LIST_FIELDS = {"assets": "assets", "keywords": "keywords", "regions": "regions"}
+_QUIET_RE = re.compile(r"^(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})$")
+
+
+def esc(value: str) -> str:
+    return html.escape(value, quote=False)
+
+
+@dataclass
+class Reply:
+    text: str
+    keyboard: list[list[tuple[str, str]]] | None = None  # rows of (label, callback data)
+
+    def markup(self) -> dict | None:
+        if not self.keyboard:
+            return None
+        return {
+            "inline_keyboard": [[{"text": label, "callback_data": data} for label, data in row] for row in self.keyboard]
+        }
+
+
+class BotController:
+    def __init__(
+        self,
+        *,
+        telegram: Any,
+        owner_id: int,
+        prefs: PreferencesStore,
+        db: Database,
+        rules: RuleBook,
+        sources: list[SourceInfo],
+        metrics: Metrics,
+        tz: str,
+        ai_model: str | None,
+        ai_budget: float,
+        send_test: Callable[[], Awaitable[None]] | None = None,
+    ):
+        self.telegram = telegram
+        self.owner_id = owner_id
+        self.prefs = prefs
+        self.db = db
+        self.rules = rules
+        self.sources = sources
+        self.metrics = metrics
+        self.tz = tz
+        self.ai_model = ai_model
+        self.ai_budget = ai_budget
+        self.send_test = send_test
+
+    # --- update dispatch ---------------------------------------------------
+
+    def is_owner_update(self, update: dict) -> bool:
+        if "message" in update:
+            msg = update["message"]
+            return msg.get("from", {}).get("id") == self.owner_id and msg.get("chat", {}).get("type") == "private"
+        if "callback_query" in update:
+            return update["callback_query"].get("from", {}).get("id") == self.owner_id
+        return False
+
+    async def handle_update(self, update: dict) -> None:
+        if not self.is_owner_update(update):
+            self.metrics.inc("updates_ignored")
+            return  # silent: strangers get no reply at all
+        self.metrics.inc("updates_handled")
+        if "callback_query" in update:
+            await self._handle_callback(update["callback_query"])
+            return
+        text = (update["message"].get("text") or "").strip()
+        if not text:
+            return
+        reply = await self.handle_command(text)
+        if reply is not None:
+            await self.telegram.send_message(self.owner_id, reply.text, reply_markup=reply.markup())
+
+    async def _handle_callback(self, query: dict) -> None:
+        data = query.get("data", "")
+        reply = self.handle_callback_data(data)
+        await self.telegram.answer_callback(query["id"])
+        message = query.get("message") or {}
+        if reply is not None and message.get("message_id"):
+            await self.telegram.edit_message(self.owner_id, message["message_id"], reply.text, reply.markup())
+
+    # --- commands ------------------------------------------------------------
+
+    async def handle_command(self, text: str) -> Reply | None:
+        if not text.startswith("/"):
+            return Reply(texts.UNKNOWN)
+        command, _, args = text.partition(" ")
+        command = command[1:].split("@")[0].lower()
+        args = args.strip()
+        handler = getattr(self, f"cmd_{command}", None)
+        if handler is None:
+            return Reply(texts.UNKNOWN)
+        try:
+            result = handler(args)
+            if hasattr(result, "__await__"):
+                result = await result
+            return result
+        except ValueError as exc:
+            return Reply(texts.BAD_INPUT.format(error=esc(str(exc))))
+
+    def cmd_start(self, args: str) -> Reply:
+        return Reply(texts.START)
+
+    def cmd_help(self, args: str) -> Reply:
+        return Reply(texts.HELP)
+
+    def cmd_settings(self, args: str) -> Reply:
+        return self.settings_view()
+
+    def settings_view(self) -> Reply:
+        p = self.prefs.current
+        quiet = f"{p.quiet_start}–{p.quiet_end}" if p.quiet_enabled else "вимкнено"
+        urgent_mode = {"sound": "зі звуком", "silent": "тихо", "hold": "відкласти"}[p.urgent_in_quiet]
+        disabled_topics = [self.rules.label(t, "uk") for t in p.topics_disabled]
+        text = (
+            "<b>⚙️ Налаштування</b>\n\n"
+            f"Стан: {'⏸ на паузі' if p.paused else '▶️ працює'}\n"
+            f"Пороги: терміново ≥ {p.urgent_threshold}, важливо ≥ {p.important_threshold}\n"
+            f"Надсилати від рівня: {'важливо' if p.min_severity == 'important' else 'терміново'}\n"
+            f"Тихі години: {quiet} (терміново: {urgent_mode})\n"
+            f"Мова: {p.lang}\n"
+            f"ШІ: {'увімкнено' if p.ai_enabled else 'вимкнено'}"
+            f"{'' if self.ai_model else ' (немає ключа API, працюють лише правила)'}\n"
+            f"Вимкнені теми: {esc(', '.join(disabled_topics)) or 'немає'}\n"
+            f"Вимкнені джерела: {esc(', '.join(p.sources_disabled)) or 'немає'}\n"
+            f"Активи: {esc(', '.join(p.assets)) or '—'}\n"
+            f"Ключові слова: {esc(', '.join(p.keywords)) or '—'}\n"
+            f"Регіони: {esc(', '.join(p.regions)) or '—'}\n"
+            f"Нотатки: {esc(p.notes) or '—'}"
+        )
+        keyboard = [
+            [("🗂 Теми", "menu:topics"), ("📡 Джерела", "menu:sources")],
+            [("🌙 Тихі години вкл/викл", "toggle:quiet"), ("🌐 Мова", "menu:lang")],
+            [("▶️ Відновити" if p.paused else "⏸ Пауза", "toggle:pause"), ("🤖 ШІ вкл/викл", "toggle:ai")],
+        ]
+        return Reply(text, keyboard)
+
+    def cmd_thresholds(self, args: str) -> Reply:
+        if not args:
+            p = self.prefs.current
+            return Reply(
+                f"Пороги: терміново ≥ <b>{p.urgent_threshold}</b>, важливо ≥ <b>{p.important_threshold}</b>.\n"
+                "Змінити: /thresholds 80 55"
+            )
+        parts = args.replace(",", " ").split()
+        if len(parts) != 2 or not all(x.isdigit() for x in parts):
+            raise ValueError("Формат: /thresholds <терміново> <важливо>, наприклад /thresholds 80 55")
+        urgent, important = int(parts[0]), int(parts[1])
+
+        def change(p: Preferences) -> None:
+            p.urgent_threshold, p.important_threshold = urgent, important
+
+        self.prefs.update(change)
+        return Reply(f"{texts.SAVED} Терміново ≥ {urgent}, важливо ≥ {important}.")
+
+    def cmd_level(self, args: str) -> Reply:
+        value = args.lower()
+        if value not in ("important", "urgent"):
+            raise ValueError("Формат: /level important або /level urgent")
+        self.prefs.update(lambda p: setattr(p, "min_severity", value))
+        return Reply(texts.SAVED)
+
+    def cmd_topics(self, args: str) -> Reply:
+        return self.topics_view()
+
+    def topics_view(self) -> Reply:
+        p = self.prefs.current
+        rows = []
+        for topic in self.rules.topics.values():
+            mark = "✅" if p.topic_enabled(topic.id) else "▫️"
+            rows.append([(f"{mark} {topic.label_uk}", f"topic:{topic.id}")])
+        rows.append([("⬅️ Назад", "menu:settings")])
+        return Reply("<b>🗂 Теми</b>\nНатисніть, щоб увімкнути чи вимкнути.", rows)
+
+    def cmd_sources(self, args: str) -> Reply:
+        return self.sources_view()
+
+    def sources_view(self) -> Reply:
+        p = self.prefs.current
+        states = {s["source_id"]: s for s in self.db.all_source_states()}
+        rows = []
+        for info in self.sources:
+            mark = "✅" if p.source_enabled(info.id) else "▫️"
+            health = "⚠️" if states.get(info.id, {}).get("error_count", 0) >= 3 else ""
+            rows.append([(f"{mark} {info.name} {health}".strip(), f"src:{info.id}")])
+        rows.append([("⬅️ Назад", "menu:settings")])
+        return Reply("<b>📡 Джерела</b>\nНатисніть, щоб увімкнути чи вимкнути. ⚠️ означає помилки опитування.", rows)
+
+    def cmd_quiet(self, args: str) -> Reply:
+        value = args.strip().lower()
+        if not value:
+            p = self.prefs.current
+            state = f"{p.quiet_start}–{p.quiet_end}" if p.quiet_enabled else "вимкнено"
+            return Reply(
+                f"Тихі години: <b>{state}</b>, терміново: <b>{p.urgent_in_quiet}</b>.\n"
+                "Змінити: /quiet 23:00-07:30 · /quiet off · /quiet on · /quiet urgent sound|silent|hold"
+            )
+        if value in ("off", "on"):
+            self.prefs.update(lambda p: setattr(p, "quiet_enabled", value == "on"))
+            return Reply(texts.SAVED)
+        if value.startswith("urgent"):
+            mode = value.removeprefix("urgent").strip()
+            if mode not in ("sound", "silent", "hold"):
+                raise ValueError("Формат: /quiet urgent sound|silent|hold")
+            self.prefs.update(lambda p: setattr(p, "urgent_in_quiet", mode))
+            return Reply(texts.SAVED)
+        match = _QUIET_RE.match(value)
+        if not match:
+            raise ValueError("Формат: /quiet 23:00-07:30")
+        start, end = match.groups()
+        start, end = start.zfill(5), end.zfill(5)
+
+        def change(p: Preferences) -> None:
+            p.quiet_start, p.quiet_end, p.quiet_enabled = start, end, True
+
+        self.prefs.update(change)
+        return Reply(f"{texts.SAVED} Тихі години {start}–{end}.")
+
+    def cmd_lang(self, args: str) -> Reply:
+        value = args.strip().lower()
+        if not value:
+            return Reply("Мова сповіщень:", [[("Українська", "lang:uk"), ("English", "lang:en")]])
+        self.prefs.update(lambda p: setattr(p, "lang", value))
+        return Reply(texts.SAVED)
+
+    def _list_command(self, field: str, args: str) -> Reply:
+        current: list[str] = getattr(self.prefs.current, field)
+        action, _, rest = args.partition(" ")
+        action = action.lower()
+        values = [v.strip() for v in rest.split(",") if v.strip()]
+        if not action:
+            return Reply(f"<b>{field}</b>: {esc(', '.join(current)) or '—'}\nЗмінити: /{field} add A, B · /{field} remove A")
+        if action not in ("add", "remove") or not values:
+            raise ValueError(f"Формат: /{field} add A, B або /{field} remove A")
+
+        def change(p: Preferences) -> None:
+            items: list[str] = getattr(p, field)
+            if action == "add":
+                items.extend(v for v in values if v.lower() not in {i.lower() for i in items})
+            else:
+                lowered = {v.lower() for v in values}
+                setattr(p, field, [i for i in items if i.lower() not in lowered])
+
+        updated = self.prefs.update(change)
+        return Reply(f"{texts.SAVED} {field}: {esc(', '.join(getattr(updated, field))) or '—'}")
+
+    def cmd_assets(self, args: str) -> Reply:
+        return self._list_command("assets", args)
+
+    def cmd_keywords(self, args: str) -> Reply:
+        return self._list_command("keywords", args)
+
+    def cmd_regions(self, args: str) -> Reply:
+        return self._list_command("regions", args)
+
+    def cmd_notes(self, args: str) -> Reply:
+        if not args:
+            return Reply(f"Нотатки: {esc(self.prefs.current.notes) or '—'}\nЗмінити: /notes текст · очистити: /notes -")
+        value = "" if args == "-" else args[:500]
+        self.prefs.update(lambda p: setattr(p, "notes", value))
+        return Reply(texts.SAVED)
+
+    def cmd_ai(self, args: str) -> Reply:
+        value = args.lower()
+        if value not in ("on", "off"):
+            raise ValueError("Формат: /ai on або /ai off")
+        self.prefs.update(lambda p: setattr(p, "ai_enabled", value == "on"))
+        note = "" if self.ai_model else " Ключ API не задано, тож працюють лише правила."
+        return Reply(texts.SAVED + note)
+
+    def cmd_pause(self, args: str) -> Reply:
+        self.prefs.update(lambda p: setattr(p, "paused", True))
+        return Reply("⏸ Сповіщення призупинено. Новини й далі збираються. /resume щоб відновити.")
+
+    def cmd_resume(self, args: str) -> Reply:
+        self.prefs.update(lambda p: setattr(p, "paused", False))
+        return Reply("▶️ Сповіщення відновлено.")
+
+    def cmd_reset(self, args: str) -> Reply:
+        self.prefs.reset_to_profile()
+        return Reply("♻️ Налаштування повернуто з profile.toml.")
+
+    def cmd_last(self, args: str) -> Reply:
+        rows = self.db.recent_alerts(10)
+        if not rows:
+            return Reply("Сповіщень ще не було.")
+        lines = ["<b>Останні сповіщення</b>"]
+        for row in rows:
+            icon = "🔴" if row["severity"] == Severity.URGENT.key else "🟠"
+            url = html.escape(row["url"], quote=True)
+            lines.append(f'{icon} {row["score"]} · <a href="{url}">{esc(row["title"][:120])}</a>')
+        return Reply("\n".join(lines))
+
+    def cmd_status(self, args: str) -> Reply:
+        now = datetime.now(timezone.utc)
+        counts = self.db.counts_since(now - timedelta(hours=24))
+        uptime = timedelta(seconds=int(now.timestamp() - self.metrics.started_at))
+        lines = [
+            "<b>📈 Стан</b>",
+            f"Працює: {uptime}",
+            f"За 24 год: новин {counts['total']}, сповіщень {counts['sent']}",
+            f"Відкладено (тихі години): {self.db.deferred_count()}",
+        ]
+        if self.ai_model:
+            today = self.db.ai_spend_today(now.strftime("%Y-%m-%d"))
+            month_usd, month_calls = self.db.ai_spend_month(now.strftime("%Y-%m"))
+            lines.append(
+                f"ШІ ({esc(self.ai_model)}): сьогодні ${today:.3f} з ${self.ai_budget:.2f}, "
+                f"за місяць ${month_usd:.2f} ({month_calls} запитів)"
+            )
+        else:
+            lines.append("ШІ: ключ не задано, працюють лише правила")
+        lines.append("\n<b>Джерела</b>")
+        states = {s["source_id"]: s for s in self.db.all_source_states()}
+        prefs = self.prefs.current
+        for info in self.sources:
+            state = states.get(info.id, {})
+            if not prefs.source_enabled(info.id):
+                mark = "▫️"
+            elif state.get("error_count", 0) >= 3:
+                mark = "⚠️"
+            elif state.get("last_ok"):
+                mark = "✅"
+            else:
+                mark = "⏳"
+            age = ""
+            if state.get("last_ok"):
+                secs = int((now - datetime.fromisoformat(state["last_ok"])).total_seconds())
+                age = f" · {secs} с тому"
+            lines.append(f"{mark} {esc(info.name)}{age}")
+        return Reply("\n".join(lines))
+
+    async def cmd_test(self, args: str) -> Reply | None:
+        if self.send_test is None:
+            return Reply("Тест недоступний.")
+        await self.send_test()
+        return None
+
+    # --- callbacks -------------------------------------------------------------
+
+    def handle_callback_data(self, data: str) -> Reply | None:
+        kind, _, value = data.partition(":")
+        if kind == "menu":
+            return {"topics": self.topics_view, "sources": self.sources_view, "settings": self.settings_view}.get(
+                value, self.settings_view
+            )() if value != "lang" else self.cmd_lang("")
+        if kind == "topic" and value in self.rules.topics:
+            self.prefs.update(lambda p: _toggle(p.topics_disabled, value))
+            return self.topics_view()
+        if kind == "src" and any(s.id == value for s in self.sources):
+            self.prefs.update(lambda p: _toggle(p.sources_disabled, value))
+            return self.sources_view()
+        if kind == "lang" and value in ("uk", "en"):
+            self.prefs.update(lambda p: setattr(p, "lang", value))
+            return self.settings_view()
+        if kind == "toggle":
+            field = {"quiet": "quiet_enabled", "pause": "paused", "ai": "ai_enabled"}.get(value)
+            if field:
+                self.prefs.update(lambda p: setattr(p, field, not getattr(p, field)))
+            return self.settings_view()
+        return None
+
+
+def _toggle(items: list[str], value: str) -> None:
+    if value in items:
+        items.remove(value)
+    else:
+        items.append(value)
+
+
+def sample_alerts() -> list[Alert]:
+    """Two synthetic alerts for /test: shows both levels and the format, touches no source."""
+    now = datetime.now(timezone.utc)
+
+    def item(title: str, url: str) -> NewsItem:
+        return NewsItem(
+            id="test", source_id="test", source_name="Tripwire (тест)", title=title, summary="", url=url,
+            published_at=now, fetched_at=now, official=True, weight=1.0,
+        )
+
+    return [
+        Alert(
+            item=item("Test urgent", "https://example.com/test-urgent"),
+            score=92,
+            severity=Severity.URGENT,
+            topics=["tariffs_trade"],
+            headline="ТЕСТ: США запровадили 25% мита на весь імпорт з ЄС",
+            summary="Це пробне сповіщення найвищого рівня, воно приходить зі звуком. "
+            "Справжні сповіщення містять суть події у 2–3 реченнях і посилання на першоджерело.",
+            affects=Affects(markets=["Акції ЄС", "Акції США"], currencies=["EUR", "USD"], sectors=["Авто"]),
+            profile_impact="Можливе послаблення EUR щодо USD впливає на ваші заощадження в євро.",
+            extra_sources=2,
+            ai_used=True,
+            original_language=False,
+        ),
+        Alert(
+            item=item("Test important", "https://example.com/test-important"),
+            score=63,
+            severity=Severity.IMPORTANT,
+            topics=["central_banks"],
+            headline="ТЕСТ: ЄЦБ залишив ставки без змін",
+            summary="Це пробне тихе сповіщення рівня «важливо».",
+            affects=Affects(currencies=["EUR"]),
+            ai_used=True,
+            original_language=False,
+        ),
+    ]

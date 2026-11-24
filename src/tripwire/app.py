@@ -1,0 +1,238 @@
+"""Wires the modules together and runs the long-lived tasks."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import random
+import signal
+import time
+from datetime import timedelta
+from pathlib import Path
+
+import httpx
+
+from .bot.handlers import BotController, sample_alerts
+from .bot.texts import COMMANDS
+from .config import Settings
+from .delivery.notifier import Notifier
+from .delivery.telegram import TelegramClient, TelegramError
+from .monitoring.health import HealthServer
+from .monitoring.metrics import Metrics
+from .pipeline.ai import AiAssessor
+from .pipeline.pipeline import Pipeline
+from .pipeline.rules import RuleBook
+from .sources.base import Source, SourceState, build_sources
+from .sources.simulator import SimulatorSource, load_scenarios
+from .storage import Database, PreferencesStore
+
+log = logging.getLogger(__name__)
+
+MAX_BACKOFF = 900  # seconds between polls of a failing source
+
+
+def load_rulebook() -> RuleBook:
+    custom = os.environ.get("RULES_FILE")
+    return RuleBook.load(Path(custom) if custom else None)
+
+
+class App:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self.metrics = Metrics()
+        self.db = Database(settings.db_path)
+        self.prefs = PreferencesStore(self.db, settings.profile_file)
+        self.rules = load_rulebook()
+        self.http = httpx.AsyncClient(
+            timeout=httpx.Timeout(20.0, connect=10.0),
+            headers={"User-Agent": settings.http_user_agent},
+            follow_redirects=True,
+            http2=False,
+        )
+        self.tg_http = httpx.AsyncClient(timeout=httpx.Timeout(70.0, connect=10.0))
+        self.telegram = TelegramClient(settings.telegram_bot_token, self.tg_http)
+
+        if settings.simulation:
+            self.sources: list[Source] = [SimulatorSource(load_scenarios(), per_tick=2, interval=15)]
+            warnings: list[str] = []
+        else:
+            self.sources, warnings = build_sources(settings.sources_file, settings)
+        for warning in warnings:
+            log.warning(warning)
+
+        self.ai = None
+        if settings.ai_available:
+            self.ai = AiAssessor.create(
+                settings.anthropic_api_key or "",
+                self.db,
+                model=settings.llm_model,
+                effort=settings.llm_effort,
+                daily_budget_usd=settings.ai_daily_budget_usd,
+                topic_ids=list(self.rules.topics),
+            )
+        self.pipeline = Pipeline(
+            self.db,
+            self.rules,
+            lambda: self.prefs.current,
+            ai=self.ai,
+            ai_min_rule_score=settings.ai_min_rule_score,
+            max_item_age=timedelta(minutes=settings.max_item_age_minutes),
+            metrics=self.metrics,
+        )
+        self.notifier = Notifier(
+            self.telegram, settings.owner_id, self.rules, lambda: self.prefs.current, self.db,
+            tz=settings.timezone, metrics=self.metrics,
+        )
+        self.bot = BotController(
+            telegram=self.telegram,
+            owner_id=settings.owner_id,
+            prefs=self.prefs,
+            db=self.db,
+            rules=self.rules,
+            sources=[s.info for s in self.sources],
+            metrics=self.metrics,
+            tz=settings.timezone,
+            ai_model=settings.llm_model if self.ai else None,
+            ai_budget=settings.ai_daily_budget_usd,
+            send_test=lambda: self.notifier.deliver(sample_alerts()),
+        )
+        self.health = HealthServer(settings.health_host, settings.health_port, self.health_status, self.metrics.render)
+        self._stop = asyncio.Event()
+        self._process_lock = asyncio.Lock()
+
+    # --- health -----------------------------------------------------------------
+
+    def health_status(self) -> tuple[bool, dict]:
+        poll_age = self.metrics.age("last_poll_ok")
+        tg_age = self.metrics.age("last_telegram_ok")
+        db_ok = True
+        try:
+            self.db.ping()
+        except Exception:
+            db_ok = False
+        ok = db_ok and tg_age is not None and tg_age < 180 and poll_age is not None and poll_age < 600
+        return ok, {
+            "status": "ok" if ok else "degraded",
+            "db": db_ok,
+            "telegram_last_ok_seconds": round(tg_age) if tg_age is not None else None,
+            "source_last_ok_seconds": round(poll_age) if poll_age is not None else None,
+            "sources": len(self.sources),
+            "ai": self.settings.llm_model if self.ai else None,
+            "metrics": self.metrics.snapshot(),
+        }
+
+    # --- loops --------------------------------------------------------------------
+
+    async def poll_source(self, source: Source) -> None:
+        info = source.info
+        backoff = info.interval
+        await asyncio.sleep(random.uniform(0, min(5.0, info.interval)))  # spread the first burst
+        while not self._stop.is_set():
+            if not self.prefs.current.source_enabled(info.id):
+                await self._sleep(info.interval)
+                continue
+            row = self.db.source_state(info.id)
+            state = SourceState(etag=row["etag"], last_modified=row["last_modified"], cursor=row["cursor"])
+            started = time.monotonic()
+            try:
+                result = await source.fetch(self.http, state)
+                async with self._process_lock:
+                    seed = not row["seeded"] and not isinstance(source, SimulatorSource)
+                    alerts, _ = await self.pipeline.process(result.items, seed=seed)
+                    self.db.save_source_ok(
+                        info.id,
+                        etag=result.state.etag,
+                        last_modified=result.state.last_modified,
+                        cursor=result.state.cursor,
+                        new_items=len(result.items),
+                    )
+                if alerts:
+                    await self.notifier.deliver(alerts)
+                self.metrics.touch("last_poll_ok")
+                self.metrics.inc("polls_ok")
+                self.metrics.set(f"poll_latency_ms_{info.id}", round((time.monotonic() - started) * 1000))
+                backoff = info.interval
+            except Exception as exc:  # one broken source must never stop the others
+                self.metrics.inc("polls_failed")
+                self.db.save_source_error(info.id, f"{type(exc).__name__}: {exc}")
+                backoff = min(backoff * 2, MAX_BACKOFF)
+                log.warning("poll failed", extra={"source": info.id, "error": f"{type(exc).__name__}: {exc}"[:300]})
+            if isinstance(source, SimulatorSource) and source.exhausted:
+                log.info("simulation finished")
+                return
+            await self._sleep(backoff)
+
+    async def updates_loop(self) -> None:
+        offset: int | None = None
+        while not self._stop.is_set():
+            try:
+                updates = await self.telegram.get_updates(offset, timeout=50)
+                self.metrics.touch("last_telegram_ok")
+                for update in updates:
+                    offset = update["update_id"] + 1
+                    try:
+                        await self.bot.handle_update(update)
+                    except Exception:
+                        log.exception("update handling failed")
+            except TelegramError as exc:
+                log.error("telegram getUpdates failed", extra={"error": str(exc)})
+                if exc.code in (401, 404):
+                    log.critical("bot token rejected by Telegram; check TELEGRAM_BOT_TOKEN")
+                await self._sleep(10)
+            except Exception:
+                log.exception("updates loop error")
+                await self._sleep(10)
+
+    async def housekeeping_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                await self.notifier.flush_deferred()
+                pruned = self.db.prune(timedelta(days=14))
+                if pruned:
+                    log.info("pruned old items", extra={"count": pruned})
+                self.metrics.set("deferred", self.db.deferred_count())
+            except Exception:
+                log.exception("housekeeping failed")
+            await self._sleep(60)
+
+    async def _sleep(self, seconds: float) -> None:
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self._stop.wait(), timeout=seconds)
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    async def run(self) -> None:
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with contextlib.suppress(NotImplementedError):
+                loop.add_signal_handler(sig, self.stop)
+
+        me = await self.telegram.get_me()
+        self.metrics.touch("last_telegram_ok")
+        with contextlib.suppress(TelegramError):
+            await self.telegram.set_my_commands(COMMANDS)
+        log.info(
+            "tripwire started",
+            extra={
+                "bot": me.get("username"),
+                "sources": len(self.sources),
+                "ai": self.settings.llm_model if self.ai else "off",
+                "simulation": self.settings.simulation,
+            },
+        )
+        await self.health.start()
+        tasks = [asyncio.create_task(self.poll_source(s), name=f"poll:{s.info.id}") for s in self.sources]
+        tasks.append(asyncio.create_task(self.updates_loop(), name="updates"))
+        tasks.append(asyncio.create_task(self.housekeeping_loop(), name="housekeeping"))
+        await self._stop.wait()
+        log.info("shutting down")
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await self.health.stop()
+        await self.http.aclose()
+        await self.tg_http.aclose()
+        self.db.close()
