@@ -1,0 +1,28 @@
+# Your situation: copied to config/profile.toml on first setup (that file is not committed).
+# These values seed the bot settings; later changes made through the bot are kept in the database
+# (/reset reloads this file).
+
+lang = "uk"                 # message language: uk | en
+topics_disabled = []        # e.g. ["crypto", "corporate"]; ids are listed in docs/ARCHITECTURE.md
+sources_disabled = []       # source ids from config/sources.toml
+
+[alerts]
+urgent_threshold = 80       # score >= this: urgent, with sound
+important_threshold = 55    # score >= this: important, silent
+min_severity = "important"  # lowest level that is pushed: important | urgent
+
+[quiet_hours]
+enabled = true
+start = "23:00"             # local time (TZ_NAME in .env)
+end = "07:30"
+urgent = "sound"            # urgent alerts during quiet hours: sound | silent | hold
+
+[profile]
+# Assets, currencies and exposures; matched as whole words in news text and passed to the AI.
+assets = ["UAH", "USD", "EUR", "S&P 500", "Nasdaq", "BTC", "gold"]
+# Extra keywords that always matter to you.
+keywords = ["hryvnia", "NBU", "National Bank of Ukraine", "IMF", "Fed", "ECB", "tariff"]
+# Regions you are exposed to.
+regions = ["Ukraine", "European Union", "United States"]
+# Free-form context for the AI impact assessment (in English works best).
+notes = "Lives in Ukraine, income in UAH, savings in USD and EUR, invests in US index ETFs and some BTC."

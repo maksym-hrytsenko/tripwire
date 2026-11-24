@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.env
+/data/
+config/profile.toml
+config/sources.local.toml
+*.db
+*.db-*

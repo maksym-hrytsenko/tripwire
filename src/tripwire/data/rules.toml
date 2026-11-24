@@ -1,0 +1,190 @@
+# Default importance rules. Patterns are case-insensitive regular expressions matched
+# against "title + summary" with word boundaries added automatically.
+#
+# Levels: critical (70) > strong (45) > medium (25) > weak (8).
+# Final rule score = primary topic level
+#                  + 4 per extra distinct match in that topic (max 2)
+#                  + secondary_factor * other topics (capped)
+#                  + modifiers + source weight + profile hits (+ corroboration in the pipeline).
+#
+# Override: copy this file, edit it and point RULES_FILE at the copy.
+
+[scoring]
+critical = 70
+strong = 45
+medium = 25
+weak = 8
+extra_match = 4
+extra_match_max = 2
+secondary_factor = 0.35
+secondary_max = 20
+weight_factor = 40          # bonus = round((source weight - 1) * weight_factor)
+profile_hit = 12
+profile_hit_max = 24
+corroboration_per_source = 8
+corroboration_max = 16
+
+[modifiers.breaking]
+score = 12
+patterns = ["breaking", "urgent", "flash", "just in", "alert", "developing"]
+
+[modifiers.surprise]
+score = 10
+patterns = [
+  "unexpected(ly)?", "surprise[sd]?", "unscheduled", "emergency", "abrupt(ly)?", "shock\\w*",
+  "(effective )?immediately", "without warning",
+  "(above|below|beat\\w*|miss\\w*|top\\w*) (forecasts?|expectations|estimates|consensus)",
+]
+
+[modifiers.magnitude]
+score = 10
+patterns = [
+  "\\d{2,3}(\\.\\d+)?\\s?%", "\\$\\s?\\d{2,}(\\.\\d+)?\\s?(billion|trillion|bn|tn)", "\\d+\\s?(trillion|tn)",
+  "all (imports|goods|exports)", "record", "historic", "largest", "biggest", "hottest", "worst", "highest since",
+  "lowest since", "plunge\\w*", "soar\\w*", "surge\\w*", "crash\\w*", "collapse\\w*", "tumble\\w*", "skyrocket\\w*",
+  "magnitude [6-9]",
+]
+
+[modifiers.noise]
+score = -45
+patterns = [
+  "opinion", "podcast", "explainer", "how to", "stocks? to (buy|watch)", "weekly recap", "week ahead", "review:",
+  "quiz", "newsletter", "sponsored", "personal finance", "watch:", "video:", "column(ist)?", "analysis:",
+  "what (it|this) means for (you|your)", "best (credit cards|savings|mortgage)", "horoscope", "recipe",
+  "celebrity", "perfume", "fashion week",
+]
+
+[modifiers.question]
+score = -20
+patterns = ["^(why|how|what|who|is|are|will|could|should|can|does|do) ", "\\?"]
+
+[topics.tariffs_trade]
+label_uk = "Мита й торгівля"
+label_en = "Tariffs & trade"
+critical = [
+  "\\d+\\s?%\\s+tariffs?", "tariffs? of \\d+\\s?%", "tariffs? on all", "trade war", "(imposes?|imposing|slaps?) (new )?(tariffs?|duties)",
+  "suspend\\w* (all )?trade", "export ban",
+]
+strong = ["tariffs?", "import dut(y|ies)", "export controls?", "section 232", "section 301", "retaliat\\w+", "countervailing", "anti-dumping"]
+medium = ["trade deal", "trade talks", "ustr", "customs", "wto", "embargo", "trade agreement", "quotas?"]
+weak = ["imports?", "exports?", "trade"]
+affects = { markets = ["Акції США", "Акції ЄС", "Акції Китаю"], currencies = ["USD", "EUR", "CNY"], sectors = ["Промисловість", "Авто", "Ритейл", "Напівпровідники"] }
+
+[topics.central_banks]
+label_uk = "Центробанки й ставки"
+label_en = "Central banks & rates"
+critical = [
+  "emergency (rate )?(cut|hike|meeting)", "unscheduled (meeting|decision|cut|hike)", "intermeeting", "quantitative (easing|tightening) (restart|halt|launch)",
+  "(abandons?|scraps?) (the )?(peg|currency peg|yield curve control)", "capital controls",
+]
+strong = [
+  "(cuts?|lowers?|raises?|hikes?|lifts?|holds?|keeps?|leaves?) (the )?(\\w+ ){0,4}(interest |policy |key |discount |benchmark )?rates?",
+  "fomc statement", "monetary policy decisions?", "rate decision", "target range", "basis points?", "\\d+ ?bps", "key rate", "discount rate",
+  "(fed|ecb|boe|boj|snb|nbu|pboc) (cuts?|hikes?|raises?|holds?)",
+]
+medium = [
+  "federal reserve", "\\bfed\\b", "ecb", "european central bank", "bank of england", "bank of japan", "national bank of ukraine", "\\bnbu\\b",
+  "central bank", "powell", "lagarde", "pyshnyi", "fomc", "monetary policy", "rate cut", "rate hike", "hryvnia", "forex interventions?",
+]
+weak = ["rates?", "yields?", "inflation target"]
+affects = { markets = ["Облігації", "Акції"], currencies = ["USD", "EUR", "UAH"], sectors = ["Банки", "Нерухомість"], assets = ["Treasuries", "Золото"] }
+
+[topics.key_people]
+label_uk = "Відставки й призначення"
+label_en = "Key personnel"
+critical = [
+  "(fire[sd]?|firing|oust\\w*|remov\\w+|dismiss\\w*|sack\\w*) (the )?(\\w+ ){0,3}(fed|federal reserve|central bank|ecb|nbu) (chair\\w*|governor|head|president)",
+  "(fed|federal reserve|central bank|ecb|nbu) (chair\\w*|governor|head|president) (\\w+ ){0,3}(resign\\w*|fired|ousted|removed|dismissed|steps? down|quits?)",
+  "(treasury secretary|finance minister|prime minister|commerce secretary|chancellor of the exchequer) (\\w+ ){0,3}(resign\\w*|fired|ousted|removed|dismissed|steps? down|quits?)",
+  "president (\\w+ ){0,2}(dies|died|assassinat\\w+|incapacitated|impeached)",
+]
+strong = [
+  "resign\\w*", "steps? down", "fired", "ousted", "dismissed", "sacked",
+  "(nominat\\w+|appoint\\w+|names?) (\\w+ ){0,4}(chair\\w*|governor|secretary|minister|ceo)",
+]
+medium = ["successor", "interim", "acting (chair|secretary|governor|ceo)", "nominee", "confirmation hearing"]
+weak = ["ceo", "chair\\w*", "minister", "secretary"]
+affects = { markets = ["Акції", "Облігації"], currencies = ["USD"], assets = ["Treasuries", "Золото"] }
+
+[topics.geopolitics]
+label_uk = "Геополітика й війни"
+label_en = "Geopolitics & conflict"
+critical = [
+  "strait of hormuz", "closes? the strait", "declares? war", "invasion", "invades?", "nuclear (strike|attack|test|weapon)",
+  "martial law", "coup", "ceasefire (collapses?|agreed|signed|announced)", "peace (deal|agreement) (signed|reached)",
+  "blockade", "general mobili[sz]ation",
+]
+strong = ["missile strikes?", "air ?strikes?", "drone (attack|strike)s?", "military (escalation|offensive|operation)", "troops", "ceasefire", "nato", "attack on"]
+medium = ["ukraine", "russia", "china", "taiwan", "iran", "israel", "north korea", "kremlin", "pentagon", "geopolitical"]
+weak = ["border", "talks", "summit"]
+affects = { markets = ["Акції", "Сировина"], currencies = ["USD", "UAH", "CHF", "JPY"], sectors = ["Енергетика", "Оборона"], assets = ["Нафта", "Золото"] }
+
+[topics.sanctions]
+label_uk = "Санкції"
+label_en = "Sanctions"
+critical = ["swift (ban|cut ?off|disconnect\\w*)", "(freezes?|seiz\\w+) (\\w+ ){0,3}(central bank )?(reserves|assets)"]
+strong = ["sanction\\w*", "secondary sanctions", "ofac", "price cap", "blacklist\\w*", "entity list", "asset freeze"]
+medium = ["designat\\w+", "restricted", "export restrictions?"]
+weak = ["penalt(y|ies)"]
+affects = { markets = ["Сировина", "Акції"], currencies = ["USD", "EUR", "RUB"], sectors = ["Енергетика", "Банки"], assets = ["Нафта", "Газ"] }
+
+[topics.markets]
+label_uk = "Ринки"
+label_en = "Markets"
+critical = ["circuit breaker", "trading (halted|suspended)", "market-wide halt", "flash crash", "bank run", "(exchange|broker) (halts?|suspends?) withdrawals", "default\\w* on (its )?(debt|bonds)", "sovereign default"]
+strong = [
+  "(s&p 500|dow|nasdaq|stoxx|nikkei|ftse|dax) (\\w+ ){0,2}(plunge\\w*|crash\\w*|tumble\\w*|soar\\w*|surge\\w*|sink\\w*|slump\\w*)",
+  "sell-?off", "bond (rout|market turmoil)", "yields? (spike|soar|surge|jump)\\w*", "(dollar|euro|yen|yuan|hryvnia) (plunge\\w*|crash\\w*|soar\\w*|surge\\w*|slump\\w*)",
+  "credit rating (cut|downgrade\\w*)", "downgrade\\w* (\\w+ ){0,3}(credit|sovereign) rating",
+]
+medium = ["volatility", "vix", "futures", "treasur(y|ies) yields?", "s&p 500", "nasdaq", "dow jones", "stock market", "rally"]
+weak = ["stocks?", "shares", "markets?"]
+affects = { markets = ["Акції", "Облігації"], currencies = ["USD"], assets = ["S&P 500", "Nasdaq"] }
+
+[topics.corporate]
+label_uk = "Компанії"
+label_en = "Corporate"
+critical = ["files? for (chapter 11 )?bankruptcy", "chapter 11", "collapse of (\\w+ ){0,2}(bank|lender|fund)"]
+strong = ["acquir\\w+", "acquisition", "merger", "takeover", "buyout", "bankrupt\\w*", "profit warning", "guidance cut", "accounting (fraud|scandal)", "massive (layoffs|recall)"]
+medium = ["deal", "ipo", "antitrust", "lawsuit", "recall", "layoffs", "spin-?off"]
+weak = ["earnings", "revenue", "quarterly", "results"]
+affects = { markets = ["Акції"], sectors = ["Технології"] }
+
+[topics.macro_data]
+label_uk = "Макроекономічні дані"
+label_en = "Macro data"
+critical = ["recession (confirmed|declared)", "gdp (contract\\w+|shrank|shrinks) (\\w+ ){0,3}(\\d+(\\.\\d+)?%)"]
+strong = ["\\bcpi\\b", "consumer price index", "nonfarm payrolls?", "jobs report", "\\bpce\\b", "gdp (grew|shrank|contracted|expanded|rose|fell)", "unemployment rate (jump|rise|rose|surge)\\w*"]
+medium = ["inflation", "unemployment", "retail sales", "\\bpmi\\b", "jobless claims", "consumer confidence", "gdp"]
+weak = ["economy", "economic data"]
+affects = { markets = ["Облігації", "Акції"], currencies = ["USD", "EUR"], assets = ["Treasuries"] }
+
+[topics.energy_commodities]
+label_uk = "Енергетика й сировина"
+label_en = "Energy & commodities"
+critical = ["opec\\+? (\\w+ ){0,3}(slash\\w*|cut\\w*) (\\w+ ){0,3}output", "oil (prices? )?(spikes?|soars?|surges?|jumps?) (\\w+ ){0,3}\\d{2}\\s?%"]
+strong = ["oil prices? (surge|soar|jump|spike|plunge|crash|tumble)\\w*", "brent", "opec\\+?", "gas prices? (surge|soar|spike)\\w*", "pipeline (explosion|sabotage|shut)"]
+medium = ["crude", "natural gas", "lng", "gold prices?", "wheat", "copper"]
+weak = ["oil", "energy", "commodit(y|ies)"]
+affects = { markets = ["Сировина"], currencies = ["USD", "CAD", "NOK"], sectors = ["Енергетика", "Транспорт"], assets = ["Нафта", "Газ", "Золото"] }
+
+[topics.emergencies]
+label_uk = "Надзвичайні події"
+label_en = "Emergencies"
+critical = ["nuclear (accident|meltdown|leak)", "pandemic declared", "state of emergency", "massive (blackout|outage|cyberattack)", "terror(ist)? attack"]
+strong = ["earthquake", "tsunami", "hurricane", "typhoon", "cyber ?attack", "outage", "explosion", "wildfire", "flooding", "outbreak"]
+medium = ["evacuat\\w+", "disaster", "casualties", "power grid"]
+weak = ["storm", "fire"]
+affects = { markets = ["Акції"], sectors = ["Страхування", "Енергетика", "Логістика"], currencies = ["JPY", "CHF"] }
+
+[topics.crypto]
+label_uk = "Криптовалюти"
+label_en = "Crypto"
+critical = ["(exchange|platform) (collapses?|insolvent|hacked for)", "stablecoin (de-?peg\\w*|collapse\\w*)"]
+strong = [
+  "(bitcoin|btc|ethereum|eth|crypto\\w*) (\\w+ ){0,3}(plunge\\w*|crash\\w*|soar\\w*|surge\\w*|tumble\\w*|record)",
+  "halts? withdrawals", "crypto (ban|crackdown)", "(sec|regulators?) (approves?|rejects?) (\\w+ ){0,3}etf",
+]
+medium = ["bitcoin", "ethereum", "stablecoin", "crypto\\w*", "blockchain"]
+weak = ["token", "coin"]
+affects = { markets = ["Крипторинок"], assets = ["BTC", "ETH"] }

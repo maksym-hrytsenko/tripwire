@@ -1,0 +1,248 @@
+"""Optional model-based assessment: importance, Ukrainian (or English) summary and market impact.
+
+Only items that survive rules and deduplication reach this stage, every response is cached,
+and a daily budget caps spending.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from importlib import resources
+from typing import Any
+
+import anthropic
+
+from ..models import AiResult, Affects, NewsItem, RuleResult
+from ..preferences import Preferences
+from ..storage.db import Database
+
+log = logging.getLogger(__name__)
+
+LANGUAGE_NAMES = {"uk": "Ukrainian", "en": "English"}
+
+# USD per million tokens: (input, output, cache read). Source: Anthropic pricing, November 2026.
+PRICES: dict[str, tuple[float, float, float]] = {
+    "claude-opus-5-5": (4.00, 20.00, 0.20),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
+}
+CACHE_WRITE_MULTIPLIER = 1.25
+
+# Models that accept the server-side refusal fallback (Haiku has none).
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+SEVERITIES = ["urgent", "important", "info", "ignore"]
+
+
+def output_schema(topic_ids: list[str]) -> dict[str, Any]:
+    string_list = {"type": "array", "items": {"type": "string"}}
+    return {
+        "type": "object",
+        "properties": {
+            "importance": {"type": "integer"},
+            "severity": {"type": "string", "enum": SEVERITIES},
+            "headline": {"type": "string"},
+            "summary": {"type": "string"},
+            "topics": {"type": "array", "items": {"type": "string", "enum": topic_ids}},
+            "affects": {
+                "type": "object",
+                "properties": {
+                    "markets": string_list,
+                    "currencies": string_list,
+                    "sectors": string_list,
+                    "assets": string_list,
+                },
+                "required": ["markets", "currencies", "sectors", "assets"],
+                "additionalProperties": False,
+            },
+            "profile_impact": {"type": "string"},
+        },
+        "required": ["importance", "severity", "headline", "summary", "topics", "affects", "profile_impact"],
+        "additionalProperties": False,
+    }
+
+
+def build_system_prompt(prefs: Preferences, topic_ids: list[str]) -> str:
+    template = resources.files("tripwire.prompts").joinpath("assess.md").read_text(encoding="utf-8")
+    return (
+        template.replace("{language}", LANGUAGE_NAMES.get(prefs.lang, "Ukrainian"))
+        .replace("{topics}", ", ".join(topic_ids))
+        .replace("{profile}", prefs.profile_text())
+    )
+
+
+def build_user_message(item: NewsItem, rules: RuleResult, cluster_sources: int) -> str:
+    lines = [
+        f"Source: {item.source_name}{' (official)' if item.official else ''}",
+        f"Published (UTC): {item.published_at.astimezone(timezone.utc):%Y-%m-%d %H:%M}",
+        f"URL: {item.url}",
+        f"Title: {item.title}",
+    ]
+    if item.summary:
+        lines.append(f"Text: {item.summary}")
+    lines.append(f"Rule-based pre-score: {rules.score} (topics: {', '.join(rules.topics) or 'none'})")
+    if cluster_sources > 1:
+        lines.append(f"Reported by {cluster_sources} sources so far.")
+    return "\n".join(lines)
+
+
+def estimate_cost(model: str, usage: Any) -> float:
+    price_in, price_out, price_cache = PRICES.get(model, PRICES["claude-opus-5-5"])
+    tokens_in = getattr(usage, "input_tokens", 0) or 0
+    tokens_out = getattr(usage, "output_tokens", 0) or 0
+    cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+    cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
+    return (
+        tokens_in * price_in
+        + tokens_out * price_out
+        + cache_read * price_cache
+        + cache_write * price_in * CACHE_WRITE_MULTIPLIER
+    ) / 1_000_000
+
+
+def parse_response(response: Any) -> dict[str, Any] | None:
+    if getattr(response, "stop_reason", None) == "refusal":
+        return None
+    for block in response.content:
+        if getattr(block, "type", None) == "text":
+            try:
+                data = json.loads(block.text)
+            except json.JSONDecodeError:
+                return None
+            return data if isinstance(data, dict) else None
+    return None
+
+
+def result_from_dict(data: dict[str, Any], cost: float = 0.0, cached: bool = False) -> AiResult:
+    importance = int(data.get("importance", 0))
+    severity = data.get("severity", "info")
+    return AiResult(
+        importance=max(0, min(100, importance)),
+        severity=severity if severity in SEVERITIES else "info",
+        headline=str(data.get("headline", "")).strip(),
+        summary=str(data.get("summary", "")).strip(),
+        topics=[str(t) for t in data.get("topics", [])],
+        affects=Affects.from_dict(data.get("affects")),
+        profile_impact=str(data.get("profile_impact", "")).strip(),
+        cost_usd=cost,
+        cached=cached,
+    )
+
+
+@dataclass
+class AiStats:
+    calls: int = 0
+    cache_hits: int = 0
+    errors: int = 0
+    skipped_budget: int = 0
+
+
+class AiAssessor:
+    def __init__(
+        self,
+        client: Any,
+        db: Database,
+        *,
+        model: str,
+        effort: str,
+        daily_budget_usd: float,
+        topic_ids: list[str],
+        max_tokens: int = 2048,
+    ):
+        self._client = client
+        self._db = db
+        self.model = model
+        self.effort = effort
+        self.daily_budget_usd = daily_budget_usd
+        self.topic_ids = topic_ids
+        self.max_tokens = max_tokens
+        self.stats = AiStats()
+
+    @classmethod
+    def create(cls, api_key: str, db: Database, **kwargs: Any) -> "AiAssessor":
+        client = anthropic.AsyncAnthropic(api_key=api_key, max_retries=2, timeout=60.0)
+        return cls(client, db, **kwargs)
+
+    def cache_key(self, item: NewsItem, prefs: Preferences) -> str:
+        basis = "\x1f".join([self.model, prefs.lang, prefs.profile_text(), item.title, item.summary])
+        return hashlib.sha256(basis.encode("utf-8")).hexdigest()
+
+    def build_request(self, item: NewsItem, rules: RuleResult, prefs: Preferences, cluster_sources: int) -> dict[str, Any]:
+        """The exact keyword arguments sent to the Messages API (kept separate for tests)."""
+        request: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            # Stable prefix (instructions + profile) first so prompt caching can reuse it.
+            "system": [
+                {
+                    "type": "text",
+                    "text": build_system_prompt(prefs, self.topic_ids),
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+            "messages": [{"role": "user", "content": build_user_message(item, rules, cluster_sources)}],
+            "output_config": {
+                "effort": self.effort,
+                "format": {"type": "json_schema", "schema": output_schema(self.topic_ids)},
+            },
+        }
+        if self.model in FALLBACK_MODELS:
+            request["betas"] = [FALLBACK_BETA]
+            request["fallbacks"] = "default"
+        return request
+
+    @staticmethod
+    def _today() -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def budget_left(self) -> float:
+        return self.daily_budget_usd - self._db.ai_spend_today(self._today())
+
+    async def assess(
+        self, item: NewsItem, rules: RuleResult, prefs: Preferences, cluster_sources: int = 1
+    ) -> AiResult | None:
+        key = self.cache_key(item, prefs)
+        cached = self._db.ai_cache_get(key)
+        if cached is not None:
+            self.stats.cache_hits += 1
+            return result_from_dict(cached, cached=True)
+
+        if self.budget_left() <= 0:
+            self.stats.skipped_budget += 1
+            log.warning("ai daily budget exhausted, using rules only", extra={"item": item.id})
+            return None
+
+        request = self.build_request(item, rules, prefs, cluster_sources)
+        try:
+            if "betas" in request:
+                response = await self._client.beta.messages.create(**request)
+            else:
+                response = await self._client.messages.create(**request)
+        except anthropic.RateLimitError:
+            self.stats.errors += 1
+            log.warning("ai rate limited", extra={"item": item.id})
+            return None
+        except anthropic.APIStatusError as exc:
+            self.stats.errors += 1
+            log.error("ai api error", extra={"status": exc.status_code, "item": item.id})
+            return None
+        except anthropic.APIConnectionError:
+            self.stats.errors += 1
+            log.error("ai connection error", extra={"item": item.id})
+            return None
+
+        cost = estimate_cost(self.model, response.usage)
+        self._db.ai_spend_add(self._today(), cost)
+        self.stats.calls += 1
+        data = parse_response(response)
+        if data is None:
+            self.stats.errors += 1
+            log.warning("ai returned no usable result", extra={"item": item.id, "stop": response.stop_reason})
+            return None
+        self._db.ai_cache_put(key, data)
+        return result_from_dict(data, cost=cost)

@@ -1,0 +1,203 @@
+# News sources. Add a [[source]] block to add a source; kinds: rss | finnhub | telegram_web.
+# interval: seconds between polls (>= 10). weight: importance multiplier (1.0 = neutral,
+# official sources 1.2-1.4). official: the publisher is the decision maker itself.
+# Every source can also be toggled at runtime with /sources in the bot.
+# Research, latency and terms of use for each source: docs/SOURCES.md.
+
+# --- Official: United States ------------------------------------------------
+
+[[source]]
+id = "whitehouse_actions"
+name = "White House: Presidential Actions"
+kind = "rss"
+url = "https://www.whitehouse.gov/presidential-actions/feed/"
+interval = 30
+official = true
+weight = 1.3
+group = "official"
+
+[[source]]
+id = "whitehouse_news"
+name = "White House: News"
+kind = "rss"
+url = "https://www.whitehouse.gov/news/feed/"
+interval = 30
+official = true
+weight = 1.2
+group = "official"
+
+[[source]]
+id = "fed_press"
+name = "Federal Reserve"
+kind = "rss"
+url = "https://www.federalreserve.gov/feeds/press_all.xml"
+interval = 30
+official = true
+weight = 1.4
+group = "official"
+
+[[source]]
+id = "ofac"
+name = "OFAC (US Treasury)"
+kind = "rss"
+url = "https://ofac.treasury.gov/rss.xml"
+interval = 120
+trust_dates = false  # pubDate of OFAC items is often years old
+official = true
+weight = 1.2
+group = "official"
+
+[[source]]
+id = "ustr"
+name = "USTR"
+kind = "rss"
+url = "https://ustr.gov/rss.xml"
+interval = 60
+official = true
+weight = 1.2
+group = "official"
+
+[[source]]
+id = "federal_register_presdocs"
+name = "Federal Register: Presidential Documents"
+kind = "rss"
+url = "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Btype%5D%5B%5D=PRESDOCU"
+interval = 120
+official = true
+weight = 1.1
+group = "official"
+
+[[source]]
+id = "sec_press"
+name = "SEC"
+kind = "rss"
+url = "https://www.sec.gov/news/pressreleases.rss"
+interval = 120
+official = true
+weight = 1.0
+group = "official"
+# SEC asks automated clients to send a User-Agent with contact details (HTTP_USER_AGENT in .env).
+
+# --- Official: Europe and others --------------------------------------------
+
+[[source]]
+id = "ecb_press"
+name = "ECB"
+kind = "rss"
+url = "https://www.ecb.europa.eu/rss/press.html"
+interval = 30
+official = true
+weight = 1.3
+group = "official"
+
+[[source]]
+id = "eu_commission"
+name = "European Commission"
+kind = "rss"
+url = "https://ec.europa.eu/commission/presscorner/api/rss?language=en"
+interval = 60
+official = true
+weight = 1.1
+group = "official"
+
+[[source]]
+id = "boe_news"
+name = "Bank of England"
+kind = "rss"
+url = "https://www.bankofengland.co.uk/rss/news"
+interval = 60
+official = true
+weight = 1.2
+group = "official"
+
+[[source]]
+id = "boj_news"
+name = "Bank of Japan"
+kind = "rss"
+url = "https://www.boj.or.jp/en/rss/whatsnew.xml"
+interval = 120
+official = true
+weight = 1.1
+group = "official"
+
+[[source]]
+id = "snb_news"
+name = "Swiss National Bank"
+kind = "rss"
+url = "https://www.snb.ch/public/en/rss/news"
+interval = 120
+official = true
+weight = 1.1
+group = "official"
+
+# --- Newswires and market news ------------------------------------------------
+
+[[source]]
+id = "mw_bulletins"
+name = "MarketWatch Bulletins"
+kind = "rss"
+url = "https://feeds.content.dowjones.io/public/rss/mw_bulletins"
+interval = 30
+weight = 1.1
+
+[[source]]
+id = "mw_topstories"
+name = "MarketWatch"
+kind = "rss"
+url = "https://feeds.content.dowjones.io/public/rss/mw_topstories"
+interval = 60
+weight = 1.0
+
+[[source]]
+id = "cnbc_top"
+name = "CNBC"
+kind = "rss"
+url = "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"
+interval = 45
+weight = 1.0
+
+[[source]]
+id = "investing_breaking"
+name = "Investing.com"
+kind = "rss"
+url = "https://www.investing.com/rss/news_25.rss"
+interval = 45
+weight = 1.0
+
+[[source]]
+id = "bbc_business"
+name = "BBC Business"
+kind = "rss"
+url = "https://feeds.bbci.co.uk/news/business/rss.xml"
+interval = 60
+weight = 0.9
+
+[[source]]
+id = "aljazeera"
+name = "Al Jazeera"
+kind = "rss"
+url = "https://www.aljazeera.com/xml/rss/all.xml"
+interval = 60
+weight = 0.9
+
+# --- Aggregated APIs (need a free key in .env; skipped otherwise) --------------
+
+[[source]]
+id = "finnhub_general"
+name = "Finnhub"
+kind = "finnhub"
+category = "general"
+interval = 30
+weight = 1.0
+
+# --- Public Telegram channels (web preview, no account) ------------------------
+# Fast for breaking headlines. Add channels you trust; examples are disabled.
+
+[[source]]
+id = "tg_example"
+name = "Telegram: example channel"
+kind = "telegram_web"
+channel = "durov"
+interval = 30
+weight = 0.9
+enabled = false

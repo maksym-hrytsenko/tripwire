@@ -1,0 +1,129 @@
+"""Process configuration from environment variables (secrets live only in .env)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+DEFAULT_MODEL = "claude-opus-5-5"
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def load_dotenv(path: Path, environ: dict[str, str] | None = None) -> None:
+    """Minimal .env reader: KEY=VALUE lines; never overrides variables already set."""
+    environ = os.environ if environ is None else environ
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        environ.setdefault(key, value)
+
+
+def _bool(value: str | None, default: bool) -> bool:
+    if value is None or value == "":
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    telegram_bot_token: str
+    owner_id: int
+    anthropic_api_key: str | None = None
+    llm_model: str = DEFAULT_MODEL
+    llm_effort: str = "low"
+    ai_enabled: bool = True
+    ai_daily_budget_usd: float = 2.0
+    ai_min_rule_score: int = 30
+    finnhub_api_key: str | None = None
+    data_dir: Path = Path("data")
+    sources_file: Path = Path("config/sources.toml")
+    profile_file: Path = Path("config/profile.toml")
+    timezone: str = "Europe/Kyiv"
+    health_host: str = "0.0.0.0"
+    health_port: int = 8080
+    log_level: str = "INFO"
+    log_format: str = "json"
+    http_user_agent: str = "tripwire-news-bot/0.1"
+    simulation: bool = False
+    max_item_age_minutes: int = 180
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "tripwire.db"
+
+    @property
+    def ai_available(self) -> bool:
+        return self.ai_enabled and bool(self.anthropic_api_key)
+
+    def secrets(self) -> list[str]:
+        """Values that must never appear in logs."""
+        return [s for s in (self.telegram_bot_token, self.anthropic_api_key, self.finnhub_api_key) if s]
+
+
+def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram: bool = True) -> Settings:
+    env = os.environ if environ is None else environ
+
+    token = env.get("TELEGRAM_BOT_TOKEN", "").strip()
+    owner_raw = env.get("TELEGRAM_OWNER_ID", "").strip()
+    if require_telegram:
+        if not token:
+            raise ConfigError("TELEGRAM_BOT_TOKEN is not set (put it in .env)")
+        if not owner_raw:
+            raise ConfigError("TELEGRAM_OWNER_ID is not set (your numeric Telegram user id)")
+    try:
+        owner_id = int(owner_raw) if owner_raw else 0
+    except ValueError as exc:
+        raise ConfigError("TELEGRAM_OWNER_ID must be a number") from exc
+
+    def num(name: str, default, cast):
+        raw = env.get(name, "").strip()
+        if not raw:
+            return default
+        try:
+            return cast(raw)
+        except ValueError as exc:
+            raise ConfigError(f"{name} must be a {cast.__name__}") from exc
+
+    effort = env.get("LLM_EFFORT", "low").strip() or "low"
+    if effort not in {"low", "medium", "high", "xhigh", "max"}:
+        raise ConfigError("LLM_EFFORT must be one of low, medium, high, xhigh, max")
+
+    log_format = env.get("LOG_FORMAT", "json").strip() or "json"
+    if log_format not in {"json", "text"}:
+        raise ConfigError("LOG_FORMAT must be json or text")
+
+    return Settings(
+        telegram_bot_token=token,
+        owner_id=owner_id,
+        anthropic_api_key=env.get("ANTHROPIC_API_KEY", "").strip() or None,
+        llm_model=env.get("LLM_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL,
+        llm_effort=effort,
+        ai_enabled=_bool(env.get("AI_ENABLED"), True),
+        ai_daily_budget_usd=num("AI_DAILY_BUDGET_USD", 2.0, float),
+        ai_min_rule_score=num("AI_MIN_RULE_SCORE", 30, int),
+        finnhub_api_key=env.get("FINNHUB_API_KEY", "").strip() or None,
+        data_dir=Path(env.get("DATA_DIR", "data")),
+        sources_file=Path(env.get("SOURCES_FILE", "config/sources.toml")),
+        profile_file=Path(env.get("PROFILE_FILE", "config/profile.toml")),
+        timezone=env.get("TZ_NAME", "Europe/Kyiv").strip() or "Europe/Kyiv",
+        health_host=env.get("HEALTH_HOST", "0.0.0.0"),
+        health_port=num("HEALTH_PORT", 8080, int),
+        log_level=env.get("LOG_LEVEL", "INFO").upper(),
+        log_format=log_format,
+        http_user_agent=env.get("HTTP_USER_AGENT", "").strip() or "tripwire-news-bot/0.1",
+        simulation=_bool(env.get("SIMULATION"), False),
+        max_item_age_minutes=num("MAX_ITEM_AGE_MINUTES", 180, int),
+    )
