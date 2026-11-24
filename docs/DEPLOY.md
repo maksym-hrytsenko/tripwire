@@ -1,48 +1,75 @@
 # Деплой
 
-Потрібно: Linux-сервер (1 vCPU, 512 МБ–1 ГБ RAM), вихідний доступ в інтернет. Вхідні порти не потрібні: бот отримує оновлення через long polling.
+Основний спосіб: на наявний сервер (Ubuntu 24.04), де застосунки працюють від користувача `bot` під systemd, як англійський бот. Tripwire займає ≈ 120 МБ пам'яті й < 5 % CPU, вхідні порти не потрібні (long polling), health-сервер слухає лише `127.0.0.1:8080`.
 
-## Підготовка (спільна для обох способів)
+Нижче `<server>` означає адресу сервера (та сама, що в `DEPLOY.md` англійського бота).
 
-1. Створіть бота за [BOTFATHER.md](BOTFATHER.md), збережіть токен.
-2. Дізнайтеся свій Telegram ID: напишіть боту @userinfobot, він відповість числом.
-3. На сервері:
+## Перше встановлення (один раз)
 
-```bash
-git clone https://github.com/maksym-hrytsenko/tripwire.git /opt/tripwire
-cd /opt/tripwire
-cp .env.example .env && chmod 600 .env
-cp config/profile.example.toml config/profile.toml
-nano .env                       # TELEGRAM_BOT_TOKEN, TELEGRAM_OWNER_ID, за бажання ANTHROPIC_API_KEY, FINNHUB_API_KEY
-nano config/profile.toml        # ваші активи, ключові слова, тихі години
-```
+1. Створіть бота за [BOTFATHER.md](BOTFATHER.md) і заповніть локальний `.env` (з `.env.example`): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_ID`, за бажання `ANTHROPIC_API_KEY`.
+   Токен має бути **іншим**, ніж у англійського бота: два процеси з одним токеном дають `409 Conflict`.
 
-## Спосіб 1: Docker (рекомендовано)
+2. Ключ для читання репозиторію (окремий deploy key, лише читання):
 
 ```bash
-mkdir -p data
-docker compose up -d --build
-docker compose logs -f          # має з'явитися "tripwire started"
+ssh root@<server> 'sudo -u bot ssh-keygen -t ed25519 -N "" -C tripwire-deploy -f /home/bot/.ssh/tripwire_deploy'
+ssh root@<server> cat /home/bot/.ssh/tripwire_deploy.pub | gh repo deploy-key add - -R maksym-hrytsenko/tripwire -t server
 ```
 
-Оновлення: `git pull && docker compose up -d --build`. Дані в `./data` зберігаються.
-
-Контейнер працює від непривілейованого користувача, обмежений 256 МБ і 0.5 CPU, перезапускається автоматично, логи ротуються (5 × 10 МБ). Docker сам перевіряє здоров'я командою `tripwire healthcheck`.
-
-## Спосіб 2: systemd
+3. Клон і налаштування:
 
 ```bash
-sudo useradd --system --home /opt/tripwire --shell /usr/sbin/nologin tripwire
-cd /opt/tripwire
-python3 -m venv .venv && .venv/bin/pip install .
-mkdir -p data && sudo chown -R tripwire:tripwire /opt/tripwire
-sudo cp deploy/tripwire.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now tripwire
-journalctl -u tripwire -f
+ssh root@<server> 'sudo -u bot -H git clone -c core.sshCommand="ssh -i ~/.ssh/tripwire_deploy -o IdentitiesOnly=yes" \
+    git@github.com:maksym-hrytsenko/tripwire.git /home/bot/tripwire'
+scp .env root@<server>:/home/bot/tripwire/.env
+scp config/profile.toml root@<server>:/home/bot/tripwire/config/profile.toml
+ssh root@<server> 'chown bot:bot /home/bot/tripwire/.env /home/bot/tripwire/config/profile.toml && chmod 600 /home/bot/tripwire/.env'
 ```
 
-Потрібен Python ≥ 3.11. Оновлення: `git pull && .venv/bin/pip install . && sudo systemctl restart tripwire`.
+4. Запуск:
+
+```bash
+ssh root@<server> /home/bot/tripwire/deploy/deploy.sh
+```
+
+Скрипт: бекап бази → потрібна версія з GitHub → залежності у `.venv` → перевірка джерел з сервера → systemd-сервіс `tripwire` → перевірка здоров'я (або лог помилки).
+
+5. У Telegram: `/start`, `/test` (має прийти пробне сповіщення зі звуком), `/status`.
+
+## Нова версія чи відкат
+
+```bash
+git tag -a v0.2.0 -m "Version 0.2.0" && git push origin main v0.2.0   # локально
+ssh root@<server> /home/bot/tripwire/deploy/deploy.sh v0.2.0           # без аргументу: поточний main
+```
+
+## Корисні команди
+
+```bash
+ssh root@<server> systemctl status tripwire
+ssh root@<server> journalctl -u tripwire -f                          # логи (JSON)
+ssh root@<server> 'journalctl -u tripwire -o cat | grep "\"msg\": \"alert\""'   # що надсилалося і з якою оцінкою
+ssh root@<server> curl -s localhost:8080/health                      # стан
+ssh root@<server> curl -s localhost:8080/metrics                     # лічильники
+ssh root@<server> systemctl restart tripwire
+```
+
+Змінили `.env` чи `profile.toml` локально:
+
+```bash
+scp .env root@<server>:/home/bot/tripwire/.env
+ssh root@<server> 'chown bot:bot /home/bot/tripwire/.env && chmod 600 /home/bot/tripwire/.env && systemctl restart tripwire'
+```
+
+Налаштування, змінені командами в боті, зберігаються в базі й мають пріоритет над `profile.toml` (`/reset` повертає значення з файлу).
+
+## Мінімальний режим (за замовчуванням)
+
+Бот надсилає лише 🔴 «терміново» (оцінка ≥ 80): події, що справді рухають ринок. Очікувано кілька на тиждень, бувають дні без жодного сповіщення.
+
+- Правила відсіюють шум; кандидатів з оцінкою ≥ 50 (`AI_MIN_RULE_SCORE`) перевіряє ШІ: може підняти важливу новину до «терміново» або відкинути хибну.
+- Денна стеля витрат на ШІ `AI_DAILY_BUDGET_USD=0.5`. Очікувано 5–20 викликів на добу: ≈ $2–9/міс на Opus 5.5 або ≈ $0.1–0.2/міс на Haiku 5.5 (`LLM_MODEL=claude-haiku-5-5`). Без ключа працюють лише правила (англійською, і частина подій до порогу не дотягне).
+- Хочете більше: `/level important` у боті додасть тихі «важливо»; `/thresholds 75 55` знизить поріг «терміново».
 
 ## Змінні середовища
 
@@ -54,46 +81,32 @@ journalctl -u tripwire -f
 | `LLM_MODEL` | ні | `claude-opus-5-5` | або `claude-sonnet-5-5`, `claude-haiku-5-5` ([COSTS.md](COSTS.md)) |
 | `LLM_EFFORT` | ні | `low` | глибина міркування моделі |
 | `AI_ENABLED` | ні | `true` | глобальний вимикач ШІ |
-| `AI_DAILY_BUDGET_USD` | ні | `2` | денна стеля витрат на ШІ |
-| `AI_MIN_RULE_SCORE` | ні | `30` | мінімальна оцінка правил для виклику ШІ |
+| `AI_DAILY_BUDGET_USD` | ні | `0.5` | денна стеля витрат на ШІ |
+| `AI_MIN_RULE_SCORE` | ні | `50` | мінімальна оцінка правил для виклику ШІ |
 | `FINNHUB_API_KEY` | ні | – | безкоштовний ключ finnhub.io |
 | `TZ_NAME` | ні | `Europe/Kyiv` | часовий пояс для тихих годин і часу в повідомленнях |
 | `DATA_DIR` | ні | `data` | тека з базою SQLite |
 | `SOURCES_FILE` / `PROFILE_FILE` / `RULES_FILE` | ні | `config/…` | шляхи до конфігурацій |
 | `MAX_ITEM_AGE_MINUTES` | ні | `180` | старіші новини не надсилаються |
 | `HTTP_USER_AGENT` | ні | `tripwire-news-bot/0.1` | додайте контакт (SEC просить) |
-| `HEALTH_HOST` / `HEALTH_PORT` | ні | `0.0.0.0` / `8080` | адреса health-сервера |
+| `HEALTH_HOST` / `HEALTH_PORT` | ні | `127.0.0.1` / `8080` | адреса health-сервера |
 | `LOG_LEVEL` / `LOG_FORMAT` | ні | `INFO` / `json` | `text` зручніше в терміналі |
 | `SIMULATION` | ні | `false` | симульовані новини замість реальних джерел |
 
-## Перевірка після запуску
+## Health і логи
 
-1. У Telegram надішліть боту `/start`, потім `/test`: мають прийти два пробні сповіщення (перше зі звуком).
-2. `/status`: усі джерела з ✅ протягом хвилини-двох (⏳ означає, що опитування ще не було).
-3. `curl -s localhost:8080/health | python3 -m json.tool`: `"status": "ok"`.
-4. `curl -s localhost:8080/metrics`: лічильники `tripwire_*`.
-
-`/health` повертає 503, якщо понад 3 хв немає зв'язку з Telegram або понад 10 хв жодне джерело не опиталося успішно. Цю адресу можна підключити до зовнішнього моніторингу (наприклад, Uptime Kuma через SSH-тунель чи reverse proxy з авторизацією; відкривати порт в інтернет не потрібно).
-
-## Логи
-
-JSON по рядку на подію: `ts`, `level`, `logger`, `msg` і поля (`source`, `item`, `score`, `severity`, `error`). Корисні фільтри:
-
-```bash
-docker compose logs tripwire | grep '"msg": "alert"'          # усі сповіщення з оцінками
-docker compose logs tripwire | grep '"poll failed"'           # проблеми з джерелами
-journalctl -u tripwire -o cat | grep '"level": "error"'       # помилки (systemd)
-```
-
-Токен бота й ключі API в логах замінюються на `***`.
-
-## Тестовий прогін на сервері
-
-```bash
-docker compose run --rm tripwire tripwire check-sources   # чи доступні джерела з цього сервера
-docker compose run --rm tripwire tripwire simulate        # фільтри й формат без мережі
-```
+`/health` повертає 503, якщо понад 3 хв немає зв'язку з Telegram або понад 10 хв жодне джерело не опиталося успішно (перші 2 хв після старту допускається). Логи: JSON по рядку на подію (`ts`, `level`, `msg`, `source`, `item`, `score`, `severity`, `error`); токени й ключі замінюються на `***`.
 
 ## Резервні копії
 
-Достатньо копіювати `data/tripwire.db` (налаштування з бота, історія) і `config/profile.toml`. `.env` зберігайте окремо, у менеджері паролів.
+`deploy.sh` перед кожним деплоєм робить копію `data/tripwire.db` у `data/backups/` (останні 7). Цінного там небагато: налаштування з бота й історія за 14 днів.
+
+## Альтернатива: Docker
+
+На сервері з Docker: `cp .env.example .env`, `cp config/profile.example.toml config/profile.toml`, `mkdir -p data`, `docker compose up -d --build`, логи `docker compose logs -f`. Health доступний на `127.0.0.1:8080` хоста.
+
+## Перевірка без реальних джерел
+
+```bash
+ssh root@<server> 'sudo -u bot -H bash -c "cd /home/bot/tripwire && .venv/bin/tripwire simulate"'
+```
