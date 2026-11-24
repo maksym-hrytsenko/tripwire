@@ -1,0 +1,122 @@
+"""Bot: owner-only access, commands and inline toggles."""
+
+from pathlib import Path
+
+from conftest import ROOT, run
+from tripwire.bot.handlers import BotController
+from tripwire.bot import texts
+from tripwire.monitoring.metrics import Metrics
+from tripwire.sources.base import SourceInfo
+from tripwire.storage import PreferencesStore
+
+OWNER = 1001
+
+
+class FakeTelegram:
+    def __init__(self):
+        self.sent, self.edited, self.answered = [], [], []
+
+    async def send_message(self, chat_id, text, *, silent=False, reply_markup=None, **kw):
+        self.sent.append((chat_id, text, reply_markup))
+
+    async def edit_message(self, chat_id, message_id, text, reply_markup=None):
+        self.edited.append((chat_id, message_id, text, reply_markup))
+
+    async def answer_callback(self, callback_id, text=""):
+        self.answered.append(callback_id)
+
+
+def controller(db, rules, profile: Path = ROOT / "config" / "profile.example.toml"):
+    tg = FakeTelegram()
+    bot = BotController(
+        telegram=tg, owner_id=OWNER, prefs=PreferencesStore(db, profile), db=db, rules=rules,
+        sources=[SourceInfo("fed_press", "Federal Reserve", "rss", 30), SourceInfo("cnbc_top", "CNBC", "rss", 45)],
+        metrics=Metrics(), tz="Europe/Kyiv", ai_model=None, ai_budget=2.0,
+    )
+    return bot, tg
+
+
+def message(text, user=OWNER, chat_type="private"):
+    return {"update_id": 1, "message": {"from": {"id": user}, "chat": {"id": user, "type": chat_type}, "text": text}}
+
+
+def test_strangers_get_no_reply(db, rules):
+    bot, tg = controller(db, rules)
+    run(bot.handle_update(message("/start", user=999)))
+    run(bot.handle_update(message("/start", chat_type="group")))
+    run(bot.handle_update({"update_id": 2, "callback_query": {"id": "c", "from": {"id": 999}, "data": "toggle:pause"}}))
+    assert tg.sent == [] and tg.answered == []
+    assert bot.prefs.current.paused is False
+
+
+def test_owner_start_and_help(db, rules):
+    bot, tg = controller(db, rules)
+    run(bot.handle_update(message("/start")))
+    run(bot.handle_update(message("/help@tripwire_bot")))
+    assert tg.sent[0][1] == texts.START
+    assert "не дає фінансових порад" in tg.sent[1][1]
+
+
+def test_thresholds(db, rules):
+    bot, _ = controller(db, rules)
+    reply = run(bot.handle_command("/thresholds 85 60"))
+    assert "85" in reply.text
+    assert (bot.prefs.current.urgent_threshold, bot.prefs.current.important_threshold) == (85, 60)
+    bad = run(bot.handle_command("/thresholds 50 70"))
+    assert bad.text.startswith("⚠️")
+    assert bot.prefs.current.urgent_threshold == 85
+
+
+def test_quiet_commands(db, rules):
+    bot, _ = controller(db, rules)
+    run(bot.handle_command("/quiet 22:30-7:00"))
+    p = bot.prefs.current
+    assert (p.quiet_start, p.quiet_end, p.quiet_enabled) == ("22:30", "07:00", True)
+    run(bot.handle_command("/quiet urgent hold"))
+    assert bot.prefs.current.urgent_in_quiet == "hold"
+    run(bot.handle_command("/quiet off"))
+    assert bot.prefs.current.quiet_enabled is False
+    assert run(bot.handle_command("/quiet 25:00-07:00")).text.startswith("⚠️")
+
+
+def test_asset_list_commands(db, rules):
+    bot, _ = controller(db, rules)
+    run(bot.handle_command("/assets add ETH, btc, Tesla"))
+    assets = bot.prefs.current.assets
+    assert "ETH" in assets and "Tesla" in assets and assets.count("BTC") == 1
+    run(bot.handle_command("/assets remove eth"))
+    assert "ETH" not in bot.prefs.current.assets
+
+
+def test_settings_persist_across_restart(db, rules):
+    bot, _ = controller(db, rules)
+    run(bot.handle_command("/lang en"))
+    bot2, _ = controller(db, rules)
+    assert bot2.prefs.current.lang == "en"
+    run(bot2.handle_command("/reset"))
+    assert bot2.prefs.current.lang == "uk"
+
+
+def test_inline_toggles(db, rules):
+    bot, tg = controller(db, rules)
+    cb = {"update_id": 3, "callback_query": {"id": "q1", "from": {"id": OWNER}, "data": "topic:crypto",
+                                             "message": {"message_id": 7}}}
+    run(bot.handle_update(cb))
+    assert "crypto" in bot.prefs.current.topics_disabled
+    assert tg.answered == ["q1"] and tg.edited[0][1] == 7
+    run(bot.handle_update(cb))
+    assert "crypto" not in bot.prefs.current.topics_disabled
+    bot.handle_callback_data("src:cnbc_top")
+    assert bot.prefs.current.sources_disabled == ["cnbc_top"]
+    bot.handle_callback_data("src:unknown")
+    assert bot.prefs.current.sources_disabled == ["cnbc_top"]
+    bot.handle_callback_data("toggle:pause")
+    assert bot.prefs.current.paused is True
+
+
+def test_status_and_unknown(db, rules):
+    bot, _ = controller(db, rules)
+    status = run(bot.handle_command("/status")).text
+    assert "Federal Reserve" in status and "лише правила" in status
+    assert run(bot.handle_command("/nope")).text == texts.UNKNOWN
+    assert run(bot.handle_command("hello")).text == texts.UNKNOWN
