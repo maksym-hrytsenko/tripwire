@@ -96,8 +96,12 @@ def test_repository_sources_file_is_valid():
     assert len(ids) == len(set(ids)) >= 15
     settings = load_settings({}, require_telegram=False)
     sources, warnings = build_sources(ROOT / "config" / "sources.toml", settings)
-    assert any("finnhub" in w for w in warnings)  # no key -> skipped, not crashed
-    assert all(s.info.enabled for s in sources)
+    assert not warnings
+    active = {s.info.id for s in sources}
+    # Selective default set: rare, market-moving posters only.
+    assert active == {
+        "whitehouse_actions", "fed_press", "ofac", "ustr", "ecb_press", "mw_bulletins", "tg_nbu", "tg_financialjuice",
+    }
 
 
 def test_bad_source_config(tmp_path):
@@ -111,7 +115,7 @@ def test_settings_require_telegram():
     with pytest.raises(ConfigError):
         load_settings({})
     s = load_settings({"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_OWNER_ID": "5", "ANTHROPIC_API_KEY": ""})
-    assert s.owner_id == 5 and s.llm_model == "claude-opus-5-5" and not s.ai_available
+    assert s.owner_id == 5 and s.llm_model == "claude-haiku-5-5" and s.ai_input == "headline" and not s.ai_available
     with pytest.raises(ConfigError):
         load_settings({"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_OWNER_ID": "x"})
 

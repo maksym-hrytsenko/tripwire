@@ -120,3 +120,46 @@ def test_cost_estimate():
     usage = SimpleNamespace(input_tokens=1_000_000, output_tokens=1_000_000, cache_read_input_tokens=0, cache_creation_input_tokens=0)
     assert estimate_cost("claude-opus-5-5", usage) == 24.0
     assert estimate_cost("claude-haiku-5-5", usage) == 0.6
+
+
+def headline_assessor(db, rules, client, model="claude-haiku-5-5"):
+    return AiAssessor(
+        client, db, model=model, effort="low", daily_budget_usd=1.0, topic_ids=list(rules.topics), headline_only=True
+    )
+
+
+HEADLINE_PAYLOAD = {
+    "importance": 86,
+    "severity": "urgent",
+    "headline": "США запровадили мита 25% на імпорт з ЄС",
+    "markets": ["акції ЄС", "акції США", "авто", "зайве"],
+    "currencies": ["EUR", "USD"],
+}
+
+
+def test_headline_request_is_small(db, rules, prefs):
+    item, rule = inputs(rules, prefs)
+    req = headline_assessor(db, rules, FakeClient()).build_request(item, rule, prefs, 3)
+    content = req["messages"][0]["content"]
+    assert content == "Test (official): White House imposes 25% tariff on EU imports" or content.endswith(
+        ": White House imposes 25% tariff on EU imports"
+    )
+    assert "Effective immediately" not in content and "http" not in content
+    assert isinstance(req["system"], str) and len(req["system"]) < 2000
+    assert "UAH" in req["system"] and "Ukrainian" in req["system"]
+    schema = req["output_config"]["format"]["schema"]
+    assert set(schema["required"]) == {"importance", "severity", "headline", "markets", "currencies"}
+    assert req["max_tokens"] == 1024
+    for forbidden in ("temperature", "top_p", "top_k", "thinking", "betas", "fallbacks"):
+        assert forbidden not in req
+
+
+def test_headline_response_maps_to_affects(db, rules, prefs):
+    item, rule = inputs(rules, prefs)
+    client = FakeClient(response(HEADLINE_PAYLOAD))
+    result = run(headline_assessor(db, rules, client).assess(item, rule, prefs))
+    assert result.importance == 86 and result.summary == ""
+    assert result.affects.markets == ["акції ЄС", "акції США", "авто"]
+    assert result.affects.currencies == ["EUR", "USD"]
+    again = run(headline_assessor(db, rules, client).assess(item, rule, prefs))
+    assert again.cached and len(client.messages.requests) == 1

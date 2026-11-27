@@ -68,7 +68,8 @@ ssh root@<server> 'chown bot:bot /home/bot/tripwire/.env && chmod 600 /home/bot/
 Бот надсилає лише 🔴 «терміново» (оцінка ≥ 80): події, що справді рухають ринок. Очікувано кілька на тиждень, бувають дні без жодного сповіщення.
 
 - Правила відсіюють шум; кандидатів з оцінкою ≥ 50 (`AI_MIN_RULE_SCORE`) перевіряє ШІ: може підняти важливу новину до «терміново» або відкинути хибну.
-- Денна стеля витрат на ШІ `AI_DAILY_BUDGET_USD=0.5`. Очікувано 5–20 викликів на добу: ≈ $2–9/міс на Opus 5.5 або ≈ $0.1–0.2/міс на Haiku 5.5 (`LLM_MODEL=claude-haiku-5-5`). Без ключа працюють лише правила (англійською, і частина подій до порогу не дотягне).
+- Джерела вибіркові: офіційні стрічки Білого дому, ФРС, ЄЦБ, USTR, OFAC, бюлетені MarketWatch і Telegram-канали `@financialjuice`, `@nbu_ua`. Решта стрічок лишається в `config/sources.toml` з `enabled = false`.
+- ШІ бачить лише назву джерела й заголовок (`AI_INPUT=headline`) і відповідає коротким JSON. Модель `claude-haiku-5-5`, ≈ 3–10 викликів на добу, тобто менше $0.10 на місяць; стеля `AI_DAILY_BUDGET_USD=0.1`. Без ключа працюють лише правила (англійською, і частина подій до порогу не дотягне).
 - Хочете більше: `/level important` у боті додасть тихі «важливо»; `/thresholds 75 55` знизить поріг «терміново».
 
 ## Змінні середовища
@@ -78,11 +79,12 @@ ssh root@<server> 'chown bot:bot /home/bot/tripwire/.env && chmod 600 /home/bot/
 | `TELEGRAM_BOT_TOKEN` | так | – | токен від BotFather |
 | `TELEGRAM_OWNER_ID` | так | – | ваш числовий Telegram ID; бот відповідає лише йому |
 | `ANTHROPIC_API_KEY` | ні | – | ключ Claude API; без нього лише правила |
-| `LLM_MODEL` | ні | `claude-opus-5-5` | або `claude-sonnet-5-5`, `claude-haiku-5-5` ([COSTS.md](COSTS.md)) |
+| `LLM_MODEL` | ні | `claude-haiku-5-5` | або `claude-sonnet-5-5`, `claude-opus-5-5` ([COSTS.md](COSTS.md)) |
 | `LLM_EFFORT` | ні | `low` | глибина міркування моделі |
 | `AI_ENABLED` | ні | `true` | глобальний вимикач ШІ |
-| `AI_DAILY_BUDGET_USD` | ні | `0.5` | денна стеля витрат на ШІ |
+| `AI_DAILY_BUDGET_USD` | ні | `0.1` | денна стеля витрат на ШІ |
 | `AI_MIN_RULE_SCORE` | ні | `50` | мінімальна оцінка правил для виклику ШІ |
+| `AI_INPUT` | ні | `headline` | `headline`: у модель лише джерело й заголовок; `full`: ще текст і посилання, довший переказ |
 | `FINNHUB_API_KEY` | ні | – | безкоштовний ключ finnhub.io |
 | `TZ_NAME` | ні | `Europe/Kyiv` | часовий пояс для тихих годин і часу в повідомленнях |
 | `DATA_DIR` | ні | `data` | тека з базою SQLite |

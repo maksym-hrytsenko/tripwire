@@ -67,13 +67,35 @@ def output_schema(topic_ids: list[str]) -> dict[str, Any]:
     }
 
 
-def build_system_prompt(prefs: Preferences, topic_ids: list[str]) -> str:
-    template = resources.files("tripwire.prompts").joinpath("assess.md").read_text(encoding="utf-8")
+def headline_schema() -> dict[str, Any]:
+    """Compact output for headline-only triage: fewer output tokens than the full schema."""
+    short_list = {"type": "array", "items": {"type": "string"}}
+    return {
+        "type": "object",
+        "properties": {
+            "importance": {"type": "integer"},
+            "severity": {"type": "string", "enum": SEVERITIES},
+            "headline": {"type": "string"},
+            "markets": short_list,
+            "currencies": short_list,
+        },
+        "required": ["importance", "severity", "headline", "markets", "currencies"],
+        "additionalProperties": False,
+    }
+
+
+def build_system_prompt(prefs: Preferences, topic_ids: list[str], headline_only: bool = False) -> str:
+    name = "assess_headline.md" if headline_only else "assess.md"
+    template = resources.files("tripwire.prompts").joinpath(name).read_text(encoding="utf-8")
     return (
         template.replace("{language}", LANGUAGE_NAMES.get(prefs.lang, "Ukrainian"))
         .replace("{topics}", ", ".join(topic_ids))
         .replace("{profile}", prefs.profile_text())
     )
+
+
+def build_headline_message(item: NewsItem) -> str:
+    return f"{item.source_name}{' (official)' if item.official else ''}: {item.title}"
 
 
 def build_user_message(item: NewsItem, rules: RuleResult, cluster_sources: int) -> str:
@@ -119,6 +141,8 @@ def parse_response(response: Any) -> dict[str, Any] | None:
 
 
 def result_from_dict(data: dict[str, Any], cost: float = 0.0, cached: bool = False) -> AiResult:
+    if "affects" not in data and ("markets" in data or "currencies" in data):  # headline schema
+        data = {**data, "affects": {"markets": data.get("markets", [])[:3], "currencies": data.get("currencies", [])[:3]}}
     importance = int(data.get("importance", 0))
     severity = data.get("severity", "info")
     return AiResult(
@@ -152,7 +176,8 @@ class AiAssessor:
         effort: str,
         daily_budget_usd: float,
         topic_ids: list[str],
-        max_tokens: int = 2048,
+        max_tokens: int | None = None,
+        headline_only: bool = False,
     ):
         self._client = client
         self._db = db
@@ -160,7 +185,9 @@ class AiAssessor:
         self.effort = effort
         self.daily_budget_usd = daily_budget_usd
         self.topic_ids = topic_ids
-        self.max_tokens = max_tokens
+        self.headline_only = headline_only
+        # Headline answers are a few dozen tokens; the cap leaves room for brief thinking.
+        self.max_tokens = max_tokens or (1024 if headline_only else 2048)
         self.stats = AiStats()
 
     @classmethod
@@ -169,11 +196,25 @@ class AiAssessor:
         return cls(client, db, **kwargs)
 
     def cache_key(self, item: NewsItem, prefs: Preferences) -> str:
-        basis = "\x1f".join([self.model, prefs.lang, prefs.profile_text(), item.title, item.summary])
+        mode = "headline" if self.headline_only else "full"
+        text = "" if self.headline_only else item.summary
+        basis = "\x1f".join([self.model, mode, prefs.lang, prefs.profile_text(), item.title, text])
         return hashlib.sha256(basis.encode("utf-8")).hexdigest()
 
     def build_request(self, item: NewsItem, rules: RuleResult, prefs: Preferences, cluster_sources: int) -> dict[str, Any]:
         """The exact keyword arguments sent to the Messages API (kept separate for tests)."""
+        if self.headline_only:
+            # The short prompt is below the minimum cacheable length, so no cache_control.
+            return self._with_fallback({
+                "model": self.model,
+                "max_tokens": self.max_tokens,
+                "system": build_system_prompt(prefs, self.topic_ids, headline_only=True),
+                "messages": [{"role": "user", "content": build_headline_message(item)}],
+                "output_config": {
+                    "effort": self.effort,
+                    "format": {"type": "json_schema", "schema": headline_schema()},
+                },
+            })
         request: dict[str, Any] = {
             "model": self.model,
             "max_tokens": self.max_tokens,
@@ -191,6 +232,9 @@ class AiAssessor:
                 "format": {"type": "json_schema", "schema": output_schema(self.topic_ids)},
             },
         }
+        return self._with_fallback(request)
+
+    def _with_fallback(self, request: dict[str, Any]) -> dict[str, Any]:
         if self.model in FALLBACK_MODELS:
             request["betas"] = [FALLBACK_BETA]
             request["fallbacks"] = "default"

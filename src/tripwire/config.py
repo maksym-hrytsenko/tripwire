@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-haiku-5-5"
 
 
 class ConfigError(ValueError):
@@ -45,8 +45,9 @@ class Settings:
     llm_model: str = DEFAULT_MODEL
     llm_effort: str = "low"
     ai_enabled: bool = True
-    ai_daily_budget_usd: float = 0.5
+    ai_daily_budget_usd: float = 0.1
     ai_min_rule_score: int = 50
+    ai_input: str = "headline"
     finnhub_api_key: str | None = None
     data_dir: Path = Path("data")
     sources_file: Path = Path("config/sources.toml")
@@ -101,6 +102,10 @@ def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram:
     if effort not in {"low", "medium", "high", "xhigh", "max"}:
         raise ConfigError("LLM_EFFORT must be one of low, medium, high, xhigh, max")
 
+    ai_input = env.get("AI_INPUT", "headline").strip() or "headline"
+    if ai_input not in {"headline", "full"}:
+        raise ConfigError("AI_INPUT must be headline or full")
+
     log_format = env.get("LOG_FORMAT", "json").strip() or "json"
     if log_format not in {"json", "text"}:
         raise ConfigError("LOG_FORMAT must be json or text")
@@ -112,8 +117,9 @@ def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram:
         llm_model=env.get("LLM_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL,
         llm_effort=effort,
         ai_enabled=_bool(env.get("AI_ENABLED"), True),
-        ai_daily_budget_usd=num("AI_DAILY_BUDGET_USD", 0.5, float),
+        ai_daily_budget_usd=num("AI_DAILY_BUDGET_USD", 0.1, float),
         ai_min_rule_score=num("AI_MIN_RULE_SCORE", 50, int),
+        ai_input=ai_input,
         finnhub_api_key=env.get("FINNHUB_API_KEY", "").strip() or None,
         data_dir=Path(env.get("DATA_DIR", "data")),
         sources_file=Path(env.get("SOURCES_FILE", "config/sources.toml")),

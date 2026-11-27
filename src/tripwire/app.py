@@ -71,6 +71,7 @@ class App:
                 effort=settings.llm_effort,
                 daily_budget_usd=settings.ai_daily_budget_usd,
                 topic_ids=list(self.rules.topics),
+                headline_only=settings.ai_input == "headline",
             )
         self.pipeline = Pipeline(
             self.db,

@@ -3,6 +3,10 @@
 # official sources 1.2-1.4). official: the publisher is the decision maker itself.
 # Every source can also be toggled at runtime with /sources in the bot.
 # Research, latency and terms of use for each source: docs/SOURCES.md.
+#
+# Selective set: only sources that post rarely and matter (key US/EU officials, the NBU,
+# breaking-headline channels). Broad news feeds stay listed with enabled = false: delete
+# that line to turn one back on (more items means more AI calls).
 
 # --- Official: United States ------------------------------------------------
 
@@ -18,6 +22,7 @@ group = "official"
 
 [[source]]
 id = "whitehouse_news"
+enabled = false
 name = "White House: News"
 kind = "rss"
 url = "https://www.whitehouse.gov/news/feed/"
@@ -59,6 +64,7 @@ group = "official"
 
 [[source]]
 id = "federal_register_presdocs"
+enabled = false
 name = "Federal Register: Presidential Documents"
 kind = "rss"
 url = "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Btype%5D%5B%5D=PRESDOCU"
@@ -69,6 +75,7 @@ group = "official"
 
 [[source]]
 id = "sec_press"
+enabled = false
 name = "SEC"
 kind = "rss"
 url = "https://www.sec.gov/news/pressreleases.rss"
@@ -92,6 +99,7 @@ group = "official"
 
 [[source]]
 id = "eu_commission"
+enabled = false
 name = "European Commission"
 kind = "rss"
 url = "https://ec.europa.eu/commission/presscorner/api/rss?language=en"
@@ -102,6 +110,7 @@ group = "official"
 
 [[source]]
 id = "boe_news"
+enabled = false
 name = "Bank of England"
 kind = "rss"
 url = "https://www.bankofengland.co.uk/rss/news"
@@ -112,6 +121,7 @@ group = "official"
 
 [[source]]
 id = "boj_news"
+enabled = false
 name = "Bank of Japan"
 kind = "rss"
 url = "https://www.boj.or.jp/en/rss/whatsnew.xml"
@@ -122,6 +132,7 @@ group = "official"
 
 [[source]]
 id = "snb_news"
+enabled = false
 name = "Swiss National Bank"
 kind = "rss"
 url = "https://www.snb.ch/public/en/rss/news"
@@ -142,6 +153,7 @@ weight = 1.1
 
 [[source]]
 id = "mw_topstories"
+enabled = false
 name = "MarketWatch"
 kind = "rss"
 url = "https://feeds.content.dowjones.io/public/rss/mw_topstories"
@@ -150,6 +162,7 @@ weight = 1.0
 
 [[source]]
 id = "cnbc_top"
+enabled = false
 name = "CNBC"
 kind = "rss"
 url = "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"
@@ -158,6 +171,7 @@ weight = 1.0
 
 [[source]]
 id = "investing_breaking"
+enabled = false
 name = "Investing.com"
 kind = "rss"
 url = "https://www.investing.com/rss/news_25.rss"
@@ -166,6 +180,7 @@ weight = 1.0
 
 [[source]]
 id = "bbc_business"
+enabled = false
 name = "BBC Business"
 kind = "rss"
 url = "https://feeds.bbci.co.uk/news/business/rss.xml"
@@ -174,6 +189,7 @@ weight = 0.9
 
 [[source]]
 id = "aljazeera"
+enabled = false
 name = "Al Jazeera"
 kind = "rss"
 url = "https://www.aljazeera.com/xml/rss/all.xml"
@@ -184,6 +200,7 @@ weight = 0.9
 
 [[source]]
 id = "finnhub_general"
+enabled = false
 name = "Finnhub"
 kind = "finnhub"
 category = "general"
