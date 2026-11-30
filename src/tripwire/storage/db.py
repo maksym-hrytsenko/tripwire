@@ -85,6 +85,16 @@ class Database:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.executescript(SCHEMA)
+            self._migrate()
+
+    def _migrate(self) -> None:
+        """Columns added after the first release (news on demand); old databases get them empty."""
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(items)").fetchall()}
+        for name, kind in (("source_name", "TEXT"), ("summary", "TEXT"), ("topics", "TEXT"), ("event_type", "TEXT"),
+                           ("portfolio", "INTEGER"), ("ai_headline", "TEXT"), ("ai_summary", "TEXT")):
+            if name not in columns:
+                self._conn.execute(f"ALTER TABLE items ADD COLUMN {name} {kind}")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS items_published ON items(published_at)")
 
     def close(self) -> None:
         self._conn.close()
@@ -142,6 +152,16 @@ class Database:
                 score,
                 severity,
             ),
+        )
+
+    def annotate_item(self, item_id: str, *, source_name: str, summary: str, topics: list[str], event_type: str,
+                      portfolio: bool, ai_headline: str = "", ai_summary: str = "") -> None:
+        """What the news archive (/news) shows later for items that were scored."""
+        self._exec(
+            "UPDATE items SET source_name = ?, summary = ?, topics = ?, event_type = ?, portfolio = ?,"
+            " ai_headline = ?, ai_summary = ? WHERE id = ?",
+            (source_name, summary[:1200], json.dumps(topics), event_type, int(portfolio), ai_headline or None,
+             ai_summary or None, item_id),
         )
 
     def update_item_score(self, item_id: str, score: int, severity: str) -> None:

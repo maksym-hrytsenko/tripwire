@@ -91,7 +91,7 @@ async def _simulate(args: argparse.Namespace) -> int:
         mismatches += not ok
         print(f"{d.outcome:<16}{d.score:>6}  {d.severity.key:<10}{exp:<10} {'' if ok else '✗ '}{d.title[:80]}")
     print(
-        f"\n{len(alerts)} alert(s) would be sent (lowest pushed level: {prefs.min_severity}), "
+        f"\n{len(alerts)} alert(s) would be sent (only urgent ones are pushed), "
         f"{mismatches} mismatch(es) against expected severities\n"
     )
 

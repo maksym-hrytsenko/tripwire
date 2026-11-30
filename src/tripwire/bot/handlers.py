@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
 from ..models import Affects, Alert, NewsItem, Severity
+from ..news.archive import NewsFilter
 from ..monitoring.metrics import Metrics
 from ..pipeline.rules import RuleBook
 from ..preferences import Preferences
@@ -19,6 +20,7 @@ from . import texts
 from .portfolio_commands import PortfolioCommands
 from .broker_commands import BrokerCommands
 from .chart_commands import ChartCommands
+from .news_commands import NewsCommands
 from .tax_commands import TaxCommands
 
 log = logging.getLogger(__name__)
@@ -49,7 +51,7 @@ class Reply:
         return {"inline_keyboard": [[button(label, data) for label, data in row] for row in self.keyboard]}
 
 
-class BotController(BrokerCommands, ChartCommands, PortfolioCommands, TaxCommands):
+class BotController(BrokerCommands, ChartCommands, NewsCommands, PortfolioCommands, TaxCommands):
     def __init__(
         self,
         *,
@@ -71,6 +73,8 @@ class BotController(BrokerCommands, ChartCommands, PortfolioCommands, TaxCommand
         quote: Callable[[str], Awaitable[tuple[float, str]]] | None = None,
         importer: Any = None,
         charts: Any = None,
+        news: Any = None,
+        translator: Any = None,
     ):
         self.telegram = telegram
         self.owner_id = owner_id
@@ -90,6 +94,8 @@ class BotController(BrokerCommands, ChartCommands, PortfolioCommands, TaxCommand
         self.quote = quote  # latest price lookup for /whatif
         self.importer = importer  # broker.importer.BrokerImporter or None
         self.charts = charts  # charts.service.ChartService or None
+        self.news = news  # news.archive.NewsArchive or None
+        self.translator = translator  # news.translate.Translator or None (no API key)
 
     # --- update dispatch ---------------------------------------------------
 
@@ -130,6 +136,11 @@ class BotController(BrokerCommands, ChartCommands, PortfolioCommands, TaxCommand
 
     async def _handle_callback(self, query: dict) -> None:
         data = query.get("data", "")
+        if data.startswith(("tr:", "trf:")):  # a translation arrives as a new message under the list
+            await self.telegram.answer_callback(query["id"], "Перекладаю…")
+            reply = await self.translate_callback(data)
+            await self.telegram.send_message(self.owner_id, reply.text, reply_markup=reply.markup())
+            return
         reply = self.handle_callback_data(data)
         await self.telegram.answer_callback(query["id"])
         message = query.get("message") or {}
@@ -173,7 +184,7 @@ class BotController(BrokerCommands, ChartCommands, PortfolioCommands, TaxCommand
             "<b>⚙️ Налаштування</b>\n\n"
             f"Стан: {'⏸ на паузі' if p.paused else '▶️ працює'}\n"
             f"Пороги: терміново ≥ {p.urgent_threshold}, важливо ≥ {p.important_threshold}\n"
-            f"Надсилати від рівня: {'важливо' if p.min_severity == 'important' else 'терміново'}\n"
+            "Автоматично приходять лише 🔴 термінові; решта: /news\n"
             f"Тихі години: {quiet} (терміново: {urgent_mode})\n"
             f"Мова: {p.lang}\n"
             f"ШІ: {'увімкнено' if p.ai_enabled else 'вимкнено'}"
@@ -211,11 +222,7 @@ class BotController(BrokerCommands, ChartCommands, PortfolioCommands, TaxCommand
         return Reply(f"{texts.SAVED} Терміново ≥ {urgent}, важливо ≥ {important}.")
 
     def cmd_level(self, args: str) -> Reply:
-        value = args.lower()
-        if value not in ("important", "urgent"):
-            raise ValueError("Формат: /level important або /level urgent")
-        self.prefs.update(lambda p: setattr(p, "min_severity", value))
-        return Reply(texts.SAVED)
+        return Reply(texts.LEVEL_FIXED)
 
     def cmd_topics(self, args: str) -> Reply:
         return self.topics_view()
@@ -449,6 +456,13 @@ class BotController(BrokerCommands, ChartCommands, PortfolioCommands, TaxCommand
         if kind == "imp":
             action, _, pending_id = value.partition(":")
             return self.import_callback(action, pending_id)
+        if kind == "nw" and self.news is not None:
+            try:
+                return self.news_page(NewsFilter.decode(data))
+            except ValueError:
+                return None
+        if kind == "nt" and self.news is not None:
+            return self.topics_page(data)
         if kind == "menu":
             return {"topics": self.topics_view, "sources": self.sources_view, "settings": self.settings_view}.get(
                 value, self.settings_view

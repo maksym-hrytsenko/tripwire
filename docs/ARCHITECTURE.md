@@ -29,6 +29,17 @@
 
 Паралельно працюють: цикл `getUpdates` (команди бота, `bot/handlers.py`), обслуговування (зведення після тихих годин, очищення бази), цикл ринкових вимірів (`market_loop`, щохвилини) і HTTP-сервер `/health` та `/metrics` (`monitoring/health.py`).
 
+## Новини за запитом
+
+```
+pipeline: кожна оцінена новина → items (заголовок, переказ ШІ, теми, тип події, позначка портфеля, оцінка, рівень)
+          надсилається лише Severity.URGENT (PUSH_SEVERITY), загальні й портфельні однаково
+/news → news/archive.py   період · рівень · тема · портфель · рух ринку (reactions, |z| ≥ IMPACT_Z) → 5 на сторінку
+«🌐» → news/translate.py  заголовок і опис (або сторінка статті) → модель → кеш ai_cache, денний бюджет ШІ
+```
+
+Деталі: [NEWS.md](NEWS.md).
+
 ## Зворотний зв'язок з ринком
 
 ```
@@ -54,7 +65,7 @@ config/portfolio.toml ─(перший старт)─→ private/store.py   data
 sources/portfolio.py   EDGAR (8-K, 10-Q, Form 4, 13D) · Yahoo RSS · Finnhub · IR RSS, тикер у кожній новині
                                               │ RawItem(tickers, event_hint)
 pipeline: portfolio/matcher.py   тикер / $AAPL / назва → позиції й складові ETF, тип події (portfolio/events.py)
-          оцінка портфеля → власні пороги й мінімальний рівень → Alert(channel="portfolio", portfolio=…)
+          оцінка портфеля → власні пороги; надсилається лише «терміново» → Alert(channel="portfolio", portfolio=…)
 notifier: тихі години портфеля · formatter: 💼 частка в портфелі · market: тип portfolio:<kind>, акція компанії
 ```
 
@@ -108,6 +119,7 @@ app.chart_summary_loop        щодня/щотижня за підпискою
 | `models.py` | `RawItem`, `NewsItem`, `RuleResult`, `AiResult`, `Alert`, `Severity` |
 | `sources/` | реєстр типів джерел і їх реалізації; `portfolio.py` — стрічки компаній з портфеля |
 | `pipeline/` | нормалізація, дедуплікація, правила, ШІ, оркестрація |
+| `news/` | архів новин із фільтрами (`archive`), переклад за запитом (`translate`) |
 | `market/` | ринкові дані (`prices`), каталог активів (`assets`, `data/assets.toml`), вимір реакції (`reaction`), планувальник вимірів (`tracker`), статистика впливу (`stats`), фасад для конвеєра (`feedback`), офлайн-симуляція (`simulation`) |
 | `delivery/` | форматування, політика доставки, клієнт Telegram |
 | `bot/` | команди, кнопки, тексти (українською) |
@@ -161,7 +173,7 @@ app.chart_summary_loop        щодня/щотижня за підпискою
 | Оцінка | Рівень | Доставка |
 |---|---|---|
 | ≥ 80 (`urgent_threshold`) | 🔴 терміново | зі звуком; у тихі години за `/quiet urgent` |
-| ≥ 55 (`important_threshold`) | 🟠 важливо | тихо; у тихі години відкладається до зведення; у мінімальному режимі (`min_severity = "urgent"`, за замовчуванням) не надсилається |
+| ≥ 55 (`important_threshold`) | 🟠 важливо | не надсилається, зберігається; `/news` |
 | < 55 | до відома | лише зберігається |
 
 ## Як розширювати

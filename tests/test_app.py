@@ -40,14 +40,12 @@ def test_app_processes_simulated_news(tmp_path, monkeypatch):
         await app.tg_http.aclose()
 
     run(go())
-    # the example profile is in minimal mode: only urgent alerts, all with sound, plus silent portfolio
-    # alerts (Microsoft inside the ETF of config/portfolio.example.toml, Apple guidance, Alphabet 8-K)
-    assert len(sender.sent) == 11
-    loud = [text for text, silent in sender.sent if not silent]
-    quiet = [text for text, silent in sender.sent if silent]
-    assert len(loud) == 8
-    assert len(quiet) == 3 and all("💼 <b>Ваш портфель</b>" in q for q in quiet)
-    assert any("MSFT (у VUAA: 6.5% фонду" in q for q in quiet)
+    # only urgent news arrive by themselves, all with sound; the portfolio news (Microsoft inside the ETF of
+    # config/portfolio.example.toml, Apple guidance, Alphabet 8-K) are "important" and wait in the archive
+    assert len(sender.sent) == 8
+    assert all(not silent for _, silent in sender.sent)
+    archived = app.db.query("SELECT COUNT(*) FROM items WHERE portfolio = 1 AND notified_at IS NULL")[0][0]
+    assert archived >= 3
     assert app.market.tracker.pending_count() > 0
     ok, details = app.health_status()
     assert details["db"] is True and details["source_last_ok_seconds"] is not None

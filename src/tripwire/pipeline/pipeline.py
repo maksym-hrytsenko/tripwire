@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+PUSH_SEVERITY = Severity.URGENT  # general and portfolio news alike
 AI_WEIGHT = 0.75  # final score = 0.75 * AI importance + 0.25 * rule score
 FALLBACK_SUMMARY_CHARS = 350
 
@@ -162,18 +163,21 @@ class Pipeline:
                 p_score = match.score(score)
                 p_severity = prefs.portfolio_severity_for(p_score)
                 reasons.append(f"portfolio {match.tickers} {match.kind.id} -> {p_score}")
-                if p_severity >= prefs.portfolio_min_push_severity and (
-                    severity < prefs.min_push_severity or p_severity >= severity
-                ):
+                if p_severity > severity or (p_severity == severity and p_severity >= PUSH_SEVERITY):
                     channel, severity, score = "portfolio", p_severity, max(score, p_score)
             record(score, severity)
+            self.db.annotate_item(
+                item.id, source_name=item.source_name, summary=item.summary, topics=enabled_topics or rule_result.topics,
+                event_type=event_type, portfolio=match is not None,
+                ai_headline=ai_result.headline if ai_result else "", ai_summary=ai_result.summary if ai_result else "",
+            )
             if self.market is not None:
                 try:
                     self.market.track(item, event_type, severity, _ticker_assets(match))
                 except Exception:  # the feedback loop must never block alerts
                     log.exception("reaction tracking failed")
-            push_floor = prefs.portfolio_min_push_severity if channel == "portfolio" else prefs.min_push_severity
-            if severity < push_floor:
+            # Only urgent news arrive by themselves; everything else waits in the archive (/news).
+            if severity < PUSH_SEVERITY:
                 self.metrics.inc("items_below_threshold")
                 decisions.append(Decision(item.id, item.title, "below_threshold", score, severity, reasons))
                 continue

@@ -63,10 +63,7 @@ class PortfolioCommands:
             self.prefs.update(change)
             return Reply(f"{texts.SAVED} Портфель: терміново ≥ {urgent}, важливо ≥ {important}.")
         if action == "level":
-            if rest not in ("important", "urgent"):
-                raise ValueError("Формат: /portfolio level important|urgent")
-            self.prefs.update(lambda p: setattr(p, "portfolio_min_severity", rest))
-            return Reply(texts.SAVED)
+            return Reply(texts.LEVEL_FIXED)
         if action == "quiet":
             if rest in ("on", "off"):
                 self.prefs.update(lambda p: setattr(p, "portfolio_quiet_enabled", rest == "on"))
@@ -113,8 +110,7 @@ class PortfolioCommands:
         lines = [
             "<b>💼 Портфель</b>",
             f"Пороги: терміново ≥ {p.portfolio_urgent_threshold}, важливо ≥ {p.portfolio_important_threshold}; "
-            f"надсилати від: {'важливо' if p.portfolio_min_severity == 'important' else 'терміново'}; "
-            f"тихі години: {quiet}",
+            f"автоматично лише термінові, решта: /news portfolio; тихі години: {quiet}",
             "",
         ]
         if not holdings:

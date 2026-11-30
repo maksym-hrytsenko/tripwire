@@ -181,20 +181,19 @@ def test_portfolio_source_polls_each_company():
 # --- pipeline and delivery --------------------------------------------------------------------
 
 
-def test_pipeline_pushes_portfolio_news_with_own_threshold(db, rules, prefs):
+def test_portfolio_news_push_only_when_urgent(db, rules, prefs):
     pipeline = Pipeline(db, rules, lambda: prefs, portfolio=PortfolioMatcher(sample_portfolio))
-    news = raw("Apple cuts full-year revenue guidance as demand slumps", source="yahoo")
-    alerts, decisions = run(pipeline.process([news]))
-    assert prefs.min_severity == "urgent"  # minimal mode would drop this as general news
-    assert len(alerts) == 1 and alerts[0].channel == "portfolio" and alerts[0].severity == Severity.IMPORTANT
-    assert alerts[0].event_type == "portfolio:guidance"
-    text = format_alert(alerts[0], rules)
-    assert "💼 <b>Ваш портфель</b> · Прогноз (гайденс): AAPL (пряма позиція 10% портфеля; у VUAA" in text
+    calm = raw("Apple cuts full-year revenue guidance as demand slumps", source="yahoo")
+    alerts, decisions = run(pipeline.process([calm]))
+    assert alerts == [] and decisions[0].severity == Severity.IMPORTANT  # archived, shown by /news
+    row = db.query("SELECT portfolio, event_type, notified_at FROM items")[0]
+    assert (row["portfolio"], row["event_type"], row["notified_at"]) == (1, "portfolio:guidance", None)
 
-    prefs.portfolio_min_severity = "urgent"
-    other = raw("Alphabet names new chief financial officer", source="yahoo")
-    alerts, _ = run(pipeline.process([other]))
-    assert alerts == []
+    shock = raw("Apple unexpectedly suspends dividend and withdraws full-year guidance", source="yahoo")
+    alerts, _ = run(pipeline.process([shock]))
+    assert len(alerts) == 1 and alerts[0].channel == "portfolio" and alerts[0].severity == Severity.URGENT
+    text = format_alert(alerts[0], rules)
+    assert "💼 <b>Ваш портфель</b>" in text and "AAPL (пряма позиція 10% портфеля; у VUAA" in text
 
 
 class Sender:
@@ -208,8 +207,10 @@ class Sender:
 def test_portfolio_alerts_follow_their_own_quiet_hours(db, rules, prefs, monkeypatch):
     monkeypatch.setattr("tripwire.delivery.notifier.MIN_INTERVAL", 0.0)
     pipeline = Pipeline(db, rules, lambda: prefs, portfolio=PortfolioMatcher(sample_portfolio))
-    alerts, _ = run(pipeline.process([raw("Apple cuts full-year guidance", source="y")]))
+    alerts, _ = run(pipeline.process([raw("Apple unexpectedly suspends dividend and withdraws guidance", source="y")]))
+    assert alerts and alerts[0].channel == "portfolio"
     prefs.quiet_enabled = False
+    prefs.urgent_in_quiet = "hold"
     prefs.portfolio_quiet_start, prefs.portfolio_quiet_end = "22:00", "08:00"
     # 23:30 Kyiv (summer, UTC+3): general quiet hours are off, the portfolio ones are on.
     clock = lambda: datetime(2026, 7, 1, 20, 30, tzinfo=timezone.utc)  # noqa: E731

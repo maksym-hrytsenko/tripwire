@@ -21,6 +21,8 @@ from .bot.handlers import BotController, sample_alerts
 from .broker import reminders as report_reminders
 from .broker.importer import BrokerImporter
 from .charts.service import ChartService
+from .news.archive import NewsArchive
+from .news.translate import Translator
 from .bot.tax_commands import format_reminders
 from .bot.texts import COMMANDS
 from .config import Settings
@@ -136,6 +138,12 @@ class App:
             self.telegram, settings.owner_id, self.rules, lambda: self.prefs.current, self.db,
             tz=settings.timezone, metrics=self.metrics,
         )
+        intraday = tuple(w for w in settings.reaction_windows if not w.endswith("d")) or tuple(settings.reaction_windows)
+        self.news = NewsArchive(self.db, tz=settings.timezone, z_threshold=settings.impact_z, windows=intraday)
+        self.translator = None
+        if settings.ai_available:
+            self.translator = Translator.create(settings.anthropic_api_key or "", self.db, model=settings.llm_model,
+                                                daily_budget_usd=settings.ai_daily_budget_usd, http=self.http)
         self.bot = BotController(
             telegram=self.telegram,
             owner_id=settings.owner_id,
@@ -155,6 +163,8 @@ class App:
             quote=None if settings.simulation else self._quote,
             importer=self.importer,
             charts=self.charts,
+            news=self.news,
+            translator=self.translator,
         )
         self.health = HealthServer(settings.health_host, settings.health_port, self.health_status, self.metrics.render)
         self._stop = asyncio.Event()

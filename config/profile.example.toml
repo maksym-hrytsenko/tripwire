@@ -9,8 +9,7 @@ sources_disabled = []       # source ids from config/sources.toml
 [alerts]
 urgent_threshold = 80       # score >= this: urgent, with sound
 important_threshold = 55    # score >= this: important, silent
-min_severity = "urgent"     # lowest level that is pushed: urgent = only truly market-moving events
-                            # (a few per week); important = also silent notifications
+min_severity = "urgent"     # only urgent news are pushed; the rest is archived and shown by /news
 
 [quiet_hours]
 enabled = true
@@ -23,7 +22,7 @@ urgent = "sound"            # urgent alerts during quiet hours: sound | silent |
 # lowest pushed level and quiet hours, independent of the general ones above.
 urgent_threshold = 75
 important_threshold = 40
-min_severity = "important"
+min_severity = "urgent"     # portfolio news: also only urgent are pushed (/news portfolio for the rest)
 quiet_enabled = true
 quiet_start = "22:00"
 quiet_end = "08:00"
