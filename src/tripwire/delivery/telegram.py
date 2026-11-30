@@ -93,6 +93,33 @@ class TelegramClient:
             payload["offset"] = offset
         return await self.call("getUpdates", payload, timeout=timeout + 10)
 
+    async def send_photo(self, chat_id: int, photo: bytes, caption: str = "", *, reply_markup: dict | None = None,
+                         silent: bool = True) -> Any:
+        """PNG chart as a photo (multipart upload; caption up to 1024 characters, HTML)."""
+        import json
+
+        data: dict[str, str] = {"chat_id": str(chat_id), "caption": caption[:1024], "parse_mode": "HTML",
+                                "disable_notification": "true" if silent else "false"}
+        if reply_markup:
+            data["reply_markup"] = json.dumps(reply_markup)
+        for attempt in range(3):
+            try:
+                response = await self._http.post(self._url + "sendPhoto", data=data,
+                                                 files={"photo": ("chart.png", photo, "image/png")}, timeout=60)
+            except httpx.TransportError:
+                if attempt == 2:
+                    raise TelegramError("sendPhoto", "network error") from None
+                await asyncio.sleep(2**attempt)
+                continue
+            result = response.json()
+            if result.get("ok"):
+                return result.get("result")
+            if result.get("error_code") == 429:
+                await asyncio.sleep(int(result.get("parameters", {}).get("retry_after", 5)) + 1)
+                continue
+            raise TelegramError("sendPhoto", result.get("description", "unknown error"), result.get("error_code"))
+        raise TelegramError("sendPhoto", "too many retries")
+
     async def download_file(self, file_id: str, max_bytes: int = 5_000_000) -> bytes:
         """A file the owner sent to the bot (CSV statement). Bot API serves files up to 20 MB."""
         info = await self.call("getFile", {"file_id": file_id})

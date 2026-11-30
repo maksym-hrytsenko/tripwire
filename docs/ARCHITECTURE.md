@@ -88,6 +88,17 @@ portfolio/positions.py   кількість і середня ціна (мето
 
 Деталі: [BROKER_IMPORT.md](BROKER_IMPORT.md).
 
+## Графіки
+
+```
+/chart, /summary, підписка ─→ charts/service.py   позиція (portfolio/positions.py), лоти й дати 3-річного тесту,
+                                    │             цілі й підписка (PrivateStore), денні ціни (market/prices.yahoo_daily)
+                              charts/render.py    matplotlib (Agg) → PNG → TelegramClient.send_photo + кнопка TradingView
+app.chart_summary_loop        щодня/щотижня за підпискою
+```
+
+Чому не TradingView: [CHARTS.md](CHARTS.md).
+
 ## Модулі
 
 | Шлях | Відповідальність |
@@ -104,6 +115,7 @@ portfolio/positions.py   кількість і середня ціна (мето
 | `private/` | зашифроване сховище особистих даних (`data/private.enc`) |
 | `portfolio/` | моделі позицій і складових ETF, сервіс (сховище, CIK, оновлення ETF), склад ETF з CSV, типи подій компаній, зіставлення новин з портфелем |
 | `broker/` | читання звітів брокера (`trading212_pdf`, `formats`), нормалізований пакет (`models`), імпорт з підтвердженням і зашифрованими копіями файлів (`importer`), щомісячні нагадування (`reminders`) |
+| `charts/` | дані графіка позиції й зведення (`service`), малювання PNG (`render`) |
 | `tax/` | лоти, продажі й дивіденди (`models`), чеські правила (`czech`), курси ЧНБ (`fx`), імпорт CSV брокерів (`importers`), сервіс з нагадуваннями (`service`) |
 | `monitoring/` | JSON-логи з маскуванням секретів, метрики, health-сервер |
 | `app.py` | збирає все докупи й керує задачами |

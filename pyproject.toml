@@ -15,6 +15,7 @@ dependencies = [
     "tzdata>=2024.1",
     "cryptography>=44",
     "pypdf>=5.0",
+    "matplotlib>=3.9",
 ]
 
 [project.optional-dependencies]

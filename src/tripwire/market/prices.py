@@ -14,7 +14,7 @@ import random
 import zlib
 from bisect import bisect_right
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
 
 import httpx
@@ -72,6 +72,25 @@ async def yahoo_quote(client: httpx.AsyncClient, symbol: str) -> tuple[float, st
     response = await client.get(YahooChartProvider.URL.format(symbol=symbol), params={"interval": "1d", "range": "5d"})
     response.raise_for_status()
     return parse_yahoo_quote(response.json())
+
+
+def parse_yahoo_daily(payload: dict) -> tuple[list[tuple[date, float]], str]:
+    """Daily closes and the quote currency; London pence (GBp) become pounds."""
+    bars = parse_yahoo(payload)
+    meta = ((payload.get("chart") or {}).get("result") or [{}])[0].get("meta") or {}
+    currency = meta.get("currency") or ""
+    factor = 0.01 if currency in ("GBp", "GBX") else 1.0
+    currency = "GBP" if currency in ("GBp", "GBX") else currency.upper()
+    closes: dict = {}
+    for bar in bars:
+        closes[bar.start.date()] = bar.close * factor
+    return sorted(closes.items()), currency
+
+
+async def yahoo_daily(client: httpx.AsyncClient, symbol: str, range_: str = "1y") -> tuple[list, str]:
+    response = await client.get(YahooChartProvider.URL.format(symbol=symbol), params={"interval": "1d", "range": range_})
+    response.raise_for_status()
+    return parse_yahoo_daily(response.json())
 
 
 def parse_yahoo(payload: dict) -> list[Bar]:

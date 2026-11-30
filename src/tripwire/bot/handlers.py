@@ -18,6 +18,7 @@ from ..storage import Database, PreferencesStore
 from . import texts
 from .portfolio_commands import PortfolioCommands
 from .broker_commands import BrokerCommands
+from .chart_commands import ChartCommands
 from .tax_commands import TaxCommands
 
 log = logging.getLogger(__name__)
@@ -33,17 +34,22 @@ def esc(value: str) -> str:
 @dataclass
 class Reply:
     text: str
-    keyboard: list[list[tuple[str, str]]] | None = None  # rows of (label, callback data)
+    keyboard: list[list[tuple[str, str]]] | None = None  # rows of (label, callback data or "url:https://…")
+    photo: bytes | None = None  # PNG; the text becomes its caption
 
     def markup(self) -> dict | None:
         if not self.keyboard:
             return None
-        return {
-            "inline_keyboard": [[{"text": label, "callback_data": data} for label, data in row] for row in self.keyboard]
-        }
+
+        def button(label: str, data: str) -> dict:
+            if data.startswith("url:"):
+                return {"text": label, "url": data[4:]}
+            return {"text": label, "callback_data": data}
+
+        return {"inline_keyboard": [[button(label, data) for label, data in row] for row in self.keyboard]}
 
 
-class BotController(BrokerCommands, PortfolioCommands, TaxCommands):
+class BotController(BrokerCommands, ChartCommands, PortfolioCommands, TaxCommands):
     def __init__(
         self,
         *,
@@ -64,6 +70,7 @@ class BotController(BrokerCommands, PortfolioCommands, TaxCommands):
         tax: Any = None,
         quote: Callable[[str], Awaitable[tuple[float, str]]] | None = None,
         importer: Any = None,
+        charts: Any = None,
     ):
         self.telegram = telegram
         self.owner_id = owner_id
@@ -82,6 +89,7 @@ class BotController(BrokerCommands, PortfolioCommands, TaxCommands):
         self.tax = tax  # tax.service.TaxService or None
         self.quote = quote  # latest price lookup for /whatif
         self.importer = importer  # broker.importer.BrokerImporter or None
+        self.charts = charts  # charts.service.ChartService or None
 
     # --- update dispatch ---------------------------------------------------
 
@@ -113,7 +121,11 @@ class BotController(BrokerCommands, PortfolioCommands, TaxCommands):
         if not text:
             return
         reply = await self.handle_command(text)
-        if reply is not None:
+        if reply is None:
+            return
+        if reply.photo is not None:
+            await self.telegram.send_photo(self.owner_id, reply.photo, reply.text, reply_markup=reply.markup())
+        else:
             await self.telegram.send_message(self.owner_id, reply.text, reply_markup=reply.markup())
 
     async def _handle_callback(self, query: dict) -> None:

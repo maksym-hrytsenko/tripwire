@@ -20,6 +20,7 @@ from .bot import texts as bot_texts
 from .bot.handlers import BotController, sample_alerts
 from .broker import reminders as report_reminders
 from .broker.importer import BrokerImporter
+from .charts.service import ChartService
 from .bot.tax_commands import format_reminders
 from .bot.texts import COMMANDS
 from .config import Settings
@@ -27,7 +28,14 @@ from .delivery.notifier import Notifier
 from .delivery.telegram import TelegramClient, TelegramError
 from .market.assets import AssetCatalog
 from .market.feedback import MarketFeedback
-from .market.prices import BinanceProvider, ProviderRouter, SimulatedPrices, YahooChartProvider, yahoo_quote
+from .market.prices import (
+    BinanceProvider,
+    ProviderRouter,
+    SimulatedPrices,
+    YahooChartProvider,
+    yahoo_daily,
+    yahoo_quote,
+)
 from .market.stats import ImpactStats
 from .market.tracker import ReactionTracker
 from .monitoring.health import HealthServer
@@ -80,6 +88,7 @@ class App:
             log.warning(warning)
 
         self.private, self.portfolio, self.tax, self.importer = self._build_private(), None, None, None
+        self.charts: ChartService | None = None
         if self.private is not None:
             self.tax = TaxService(
                 self.private, CnbRates(self.db, method=settings.tax_fx_method),
@@ -90,6 +99,7 @@ class App:
             self.portfolio.seed_from_file(self._portfolio_file())
             self.importer = BrokerImporter(self.private, portfolio=self.portfolio,
                                            files_dir=None if settings.simulation else settings.data_dir / "files")
+            self.charts = ChartService(self.private, self.tax, self.portfolio, self._daily_prices)
             if not settings.simulation:  # simulated news already carry portfolio scenarios
                 self.sources.append(PortfolioSource(
                     SourceInfo(id="portfolio", name="Портфель: новини компаній", kind="portfolio",
@@ -144,6 +154,7 @@ class App:
             tax=self.tax,
             quote=None if settings.simulation else self._quote,
             importer=self.importer,
+            charts=self.charts,
         )
         self.health = HealthServer(settings.health_host, settings.health_port, self.health_status, self.metrics.render)
         self._stop = asyncio.Event()
@@ -311,6 +322,35 @@ class App:
         client = getattr(self, "market_http", None) or self.http
         return await yahoo_quote(client, symbol)
 
+    async def _daily_prices(self, symbol: str, range_: str):
+        client = getattr(self, "market_http", None) or self.http
+        return await yahoo_daily(client, symbol, range_)
+
+    async def chart_summary_loop(self) -> None:
+        """Regular position summaries the owner subscribed to (/chart subscribe)."""
+        from .bot.chart_commands import chart_caption, summary_text
+
+        assert self.charts is not None
+        tz = ZoneInfo(self.settings.timezone)
+        while not self._stop.is_set():
+            try:
+                now = datetime.now(tz)
+                if self.charts.due(now, self.db.get_json("charts:last_summary")) and not self.prefs.current.paused:
+                    self.db.set_json("charts:last_summary", now.date().isoformat())
+                    tickers = self.charts.summary_tickers()
+                    rows = await self.charts.summary_rows(self.charts.held_tickers())
+                    if rows:
+                        await self.notifier.send_text(summary_text(rows), silent=True)
+                    for ticker in tickers[:5]:
+                        try:
+                            png, data, notes = await self.charts.chart(ticker)
+                            await self.telegram.send_photo(self.settings.owner_id, png, chart_caption(data, notes))
+                        except Exception:
+                            log.warning("summary chart failed", extra={"error": ticker})
+            except Exception:
+                log.exception("chart summary failed")
+            await self._sleep(300)
+
     async def tax_loop(self) -> None:
         """Once a day after TAX_REMINDER_HOUR: lots passing the 3-year test soon, today, or worth waiting for."""
         assert self.tax is not None
@@ -402,6 +442,8 @@ class App:
             tasks.append(asyncio.create_task(self.tax_loop(), name="tax"))
         if self.importer is not None and not self.settings.simulation:
             tasks.append(asyncio.create_task(self.report_reminder_loop(), name="report-reminders"))
+        if self.charts is not None and not self.settings.simulation:
+            tasks.append(asyncio.create_task(self.chart_summary_loop(), name="chart-summaries"))
         await self._stop.wait()
         log.info("shutting down")
         for task in tasks:
