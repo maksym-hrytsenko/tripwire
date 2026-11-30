@@ -18,6 +18,16 @@ start = "23:00"             # local time (TZ_NAME in .env)
 end = "07:30"
 urgent = "sound"            # urgent alerts during quiet hours: sound | silent | hold
 
+[portfolio_alerts]
+# News about your own holdings (config/portfolio.toml or /portfolio in the bot): own thresholds,
+# lowest pushed level and quiet hours, independent of the general ones above.
+urgent_threshold = 75
+important_threshold = 40
+min_severity = "important"
+quiet_enabled = true
+quiet_start = "22:00"
+quiet_end = "08:00"
+
 [profile]
 # Assets, currencies and exposures; matched as whole words in news text and passed to the AI.
 assets = ["UAH", "USD", "EUR", "S&P 500", "Nasdaq", "BTC", "gold"]

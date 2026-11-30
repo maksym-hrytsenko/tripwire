@@ -28,7 +28,7 @@ class MarketFeedback:
         Tracking also the items held back by the minimal mode keeps the statistics from only ever
         seeing events that already passed the filter.
         """
-        if severity < self.track_min_severity and not extra_assets:
+        if severity < self.track_min_severity:
             return 0
         assets = self.catalog.for_event(event_type.split(":")[0], extra_assets)
         event = TrackedEvent(item.id, event_type, item.source_id, item.title, item.published_at)

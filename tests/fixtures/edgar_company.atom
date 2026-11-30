@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>APPLE INC  (0000320193)</title>
+<entry>
+<category label="form type" scheme="https://www.sec.gov/" term="8-K" />
+<content type="text/xml">
+<accession-number>0000320193-26-000101</accession-number>
+<filing-type>8-K</filing-type>
+<items-desc>items 2.02 and 9.01</items-desc>
+</content>
+<id>urn:tag:sec.gov,2008:accession-number=0000320193-26-000101</id>
+<link href="https://www.sec.gov/Archives/edgar/data/320193/000032019326000101/0000320193-26-000101-index.htm" rel="alternate" type="text/html" />
+<summary type="html"> &lt;b&gt;Filed:&lt;/b&gt; 2026-10-30 &lt;b&gt;AccNo:&lt;/b&gt; 0000320193-26-000101 &lt;b&gt;Size:&lt;/b&gt; 1 MB&lt;br&gt;Item 2.02: Results of Operations and Financial Condition&lt;br&gt;Item 9.01: Financial Statements and Exhibits</summary>
+<title>8-K  - Current report</title>
+<updated>2026-10-30T16:30:22-04:00</updated>
+</entry>
+<entry>
+<category label="form type" scheme="https://www.sec.gov/" term="4" />
+<id>urn:tag:sec.gov,2008:accession-number=0000320193-26-000099</id>
+<link href="https://www.sec.gov/Archives/edgar/data/320193/000032019326000099/0000320193-26-000099-index.htm" rel="alternate" type="text/html" />
+<summary type="html"> &lt;b&gt;Filed:&lt;/b&gt; 2026-10-28 &lt;b&gt;AccNo:&lt;/b&gt; 0000320193-26-000099 &lt;b&gt;Size:&lt;/b&gt; 5 KB</summary>
+<title>4  - Statement of changes in beneficial ownership of securities</title>
+<updated>2026-10-28T18:31:05-04:00</updated>
+</entry>
+</feed>

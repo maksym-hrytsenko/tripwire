@@ -23,12 +23,14 @@ def test_app_processes_simulated_news(tmp_path, monkeypatch):
             "DATA_DIR": str(tmp_path),
             "PROFILE_FILE": str(ROOT / "config" / "profile.example.toml"),
             "SIMULATION": "true",
+            "PORTFOLIO_FILE": str(ROOT / "config" / "portfolio.example.toml"),
         }
     )
     app = App(settings)
     sender = FakeSender()
     app.notifier.sender = sender
     app.prefs.update(lambda p: setattr(p, "quiet_enabled", False))
+    app.prefs.update(lambda p: setattr(p, "portfolio_quiet_enabled", False))
     source = SimulatorSource(load_scenarios(), per_tick=100, interval=10)
     source.info = type(source.info)(**{**source.info.__dict__, "interval": 0.01})
 
@@ -38,9 +40,15 @@ def test_app_processes_simulated_news(tmp_path, monkeypatch):
         await app.tg_http.aclose()
 
     run(go())
-    # the example profile is in minimal mode: only urgent alerts, all with sound
-    assert len(sender.sent) == 8
-    assert all(not silent for _, silent in sender.sent)
+    # the example profile is in minimal mode: only urgent alerts, all with sound, plus silent portfolio
+    # alerts (Microsoft inside the ETF of config/portfolio.example.toml, Apple guidance, Alphabet 8-K)
+    assert len(sender.sent) == 11
+    loud = [text for text, silent in sender.sent if not silent]
+    quiet = [text for text, silent in sender.sent if silent]
+    assert len(loud) == 8
+    assert len(quiet) == 3 and all("💼 <b>Ваш портфель</b>" in q for q in quiet)
+    assert any("MSFT (у VUAA: 6.5% фонду" in q for q in quiet)
+    assert app.market.tracker.pending_count() > 0
     ok, details = app.health_status()
     assert details["db"] is True and details["source_last_ok_seconds"] is not None
     assert "tripwire_alerts_urgent_total 8" in app.metrics.render()

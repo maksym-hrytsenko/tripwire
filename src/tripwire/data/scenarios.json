@@ -1,7 +1,10 @@
 [
   {
     "id": "sim-tariff-1",
-    "source_id": "whitehouse_actions", "source_name": "White House", "official": true, "weight": 1.3,
+    "source_id": "whitehouse_actions",
+    "source_name": "White House",
+    "official": true,
+    "weight": 1.3,
     "title": "Presidential Proclamation: Imposing a 25% tariff on all imports from the European Union effective immediately",
     "summary": "The President signed a proclamation imposing additional ad valorem duties of 25 percent on all goods imported from the European Union, effective at 12:01 a.m. eastern time.",
     "url": "https://example.com/sim/wh-eu-tariff",
@@ -9,7 +12,10 @@
   },
   {
     "id": "sim-tariff-dup",
-    "source_id": "cnbc_top", "source_name": "CNBC", "official": false, "weight": 1.0,
+    "source_id": "cnbc_top",
+    "source_name": "CNBC",
+    "official": false,
+    "weight": 1.0,
     "title": "Trump imposes 25% tariff on all EU imports effective immediately",
     "summary": "Stock futures slid after the White House announced 25% tariffs on goods from the European Union.",
     "url": "https://example.com/sim/cnbc-eu-tariff",
@@ -17,7 +23,10 @@
   },
   {
     "id": "sim-fed-chair",
-    "source_id": "investing_breaking", "source_name": "Investing.com", "official": false, "weight": 1.0,
+    "source_id": "investing_breaking",
+    "source_name": "Investing.com",
+    "official": false,
+    "weight": 1.0,
     "title": "BREAKING: Trump fires Federal Reserve Chair, names interim successor",
     "summary": "The President said he has removed the chair of the Federal Reserve and will nominate a replacement; Treasury yields and the dollar swung sharply.",
     "url": "https://example.com/sim/fed-chair-fired",
@@ -25,7 +34,10 @@
   },
   {
     "id": "sim-fomc",
-    "source_id": "fed_press", "source_name": "Federal Reserve", "official": true, "weight": 1.4,
+    "source_id": "fed_press",
+    "source_name": "Federal Reserve",
+    "official": true,
+    "weight": 1.4,
     "title": "Federal Reserve issues FOMC statement",
     "summary": "The Committee decided to lower the target range for the federal funds rate by 1/2 percentage point in an unscheduled meeting.",
     "url": "https://example.com/sim/fomc",
@@ -33,16 +45,25 @@
   },
   {
     "id": "sim-ecb",
-    "source_id": "ecb_press", "source_name": "ECB", "official": true, "weight": 1.3,
+    "source_id": "ecb_press",
+    "source_name": "ECB",
+    "official": true,
+    "weight": 1.3,
     "title": "Monetary policy decisions",
     "summary": "The Governing Council today decided to keep the three key ECB interest rates unchanged.",
     "url": "https://example.com/sim/ecb",
     "expect": "important",
-    "market": {"EURUSD": -0.5, "UST10Y": 0}
+    "market": {
+      "EURUSD": -0.5,
+      "UST10Y": 0
+    }
   },
   {
     "id": "sim-nbu",
-    "source_id": "investing_breaking", "source_name": "Investing.com", "official": false, "weight": 1.0,
+    "source_id": "investing_breaking",
+    "source_name": "Investing.com",
+    "official": false,
+    "weight": 1.0,
     "title": "National Bank of Ukraine raises key policy rate to 17%, tightens hryvnia FX rules",
     "summary": "The NBU unexpectedly hiked its discount rate and changed rules for the hryvnia exchange rate.",
     "url": "https://example.com/sim/nbu-rate",
@@ -50,7 +71,10 @@
   },
   {
     "id": "sim-cpi",
-    "source_id": "mw_bulletins", "source_name": "MarketWatch", "official": false, "weight": 1.1,
+    "source_id": "mw_bulletins",
+    "source_name": "MarketWatch",
+    "official": false,
+    "weight": 1.1,
     "title": "U.S. CPI jumps 0.8% in October, far above forecasts; core inflation hottest in two years",
     "summary": "Consumer prices rose much faster than economists expected, a surprise that sent bond yields higher.",
     "url": "https://example.com/sim/cpi",
@@ -58,7 +82,10 @@
   },
   {
     "id": "sim-ofac",
-    "source_id": "ofac", "source_name": "OFAC (US Treasury)", "official": true, "weight": 1.2,
+    "source_id": "ofac",
+    "source_name": "OFAC (US Treasury)",
+    "official": true,
+    "weight": 1.2,
     "title": "Treasury sanctions major oil exporters and imposes secondary sanctions on buyers",
     "summary": "OFAC designated several state oil companies and warned that foreign financial institutions facilitating trades face secondary sanctions.",
     "url": "https://example.com/sim/ofac",
@@ -66,7 +93,10 @@
   },
   {
     "id": "sim-quake",
-    "source_id": "aljazeera", "source_name": "Al Jazeera", "official": false, "weight": 0.9,
+    "source_id": "aljazeera",
+    "source_name": "Al Jazeera",
+    "official": false,
+    "weight": 0.9,
     "title": "Magnitude 7.9 earthquake strikes near Tokyo, tsunami warning issued",
     "summary": "A powerful earthquake hit off the coast near Tokyo; authorities issued a tsunami warning and halted some rail services.",
     "url": "https://example.com/sim/quake",
@@ -74,7 +104,10 @@
   },
   {
     "id": "sim-strike",
-    "source_id": "aljazeera", "source_name": "Al Jazeera", "official": false, "weight": 0.9,
+    "source_id": "aljazeera",
+    "source_name": "Al Jazeera",
+    "official": false,
+    "weight": 0.9,
     "title": "Missile strikes hit Strait of Hormuz shipping as Iran closes the strait",
     "summary": "Oil prices surged after strikes on tankers and Iran's announcement that it is closing the Strait of Hormuz.",
     "url": "https://example.com/sim/hormuz",
@@ -82,7 +115,10 @@
   },
   {
     "id": "sim-merger",
-    "source_id": "cnbc_top", "source_name": "CNBC", "official": false, "weight": 1.0,
+    "source_id": "cnbc_top",
+    "source_name": "CNBC",
+    "official": false,
+    "weight": 1.0,
     "title": "Microsoft agrees to acquire major chipmaker in $120 billion deal",
     "summary": "The all-cash acquisition would be the largest tech deal ever and requires regulatory approval.",
     "url": "https://example.com/sim/merger",
@@ -90,7 +126,10 @@
   },
   {
     "id": "sim-halt",
-    "source_id": "mw_bulletins", "source_name": "MarketWatch", "official": false, "weight": 1.1,
+    "source_id": "mw_bulletins",
+    "source_name": "MarketWatch",
+    "official": false,
+    "weight": 1.1,
     "title": "Trading halted on NYSE after market-wide circuit breaker triggered as S&P 500 plunges 7%",
     "summary": "Level 1 circuit breaker halted trading for 15 minutes.",
     "url": "https://example.com/sim/halt",
@@ -98,7 +137,10 @@
   },
   {
     "id": "sim-btc",
-    "source_id": "investing_breaking", "source_name": "Investing.com", "official": false, "weight": 1.0,
+    "source_id": "investing_breaking",
+    "source_name": "Investing.com",
+    "official": false,
+    "weight": 1.0,
     "title": "Bitcoin plunges 15% after major exchange halts withdrawals",
     "summary": "Crypto markets sold off sharply as one of the largest exchanges suspended customer withdrawals.",
     "url": "https://example.com/sim/btc",
@@ -106,7 +148,10 @@
   },
   {
     "id": "sim-earnings-minor",
-    "source_id": "cnbc_top", "source_name": "CNBC", "official": false, "weight": 1.0,
+    "source_id": "cnbc_top",
+    "source_name": "CNBC",
+    "official": false,
+    "weight": 1.0,
     "title": "Regional furniture retailer beats quarterly earnings estimates",
     "summary": "The company reported slightly higher revenue.",
     "url": "https://example.com/sim/earnings",
@@ -114,7 +159,10 @@
   },
   {
     "id": "sim-opinion",
-    "source_id": "mw_topstories", "source_name": "MarketWatch", "official": false, "weight": 1.0,
+    "source_id": "mw_topstories",
+    "source_name": "MarketWatch",
+    "official": false,
+    "weight": 1.0,
     "title": "Opinion: 5 stocks to buy before tariffs hit, according to our columnist",
     "summary": "Here is how to position your portfolio.",
     "url": "https://example.com/sim/opinion",
@@ -122,7 +170,10 @@
   },
   {
     "id": "sim-celebrity",
-    "source_id": "bbc_business", "source_name": "BBC Business", "official": false, "weight": 0.9,
+    "source_id": "bbc_business",
+    "source_name": "BBC Business",
+    "official": false,
+    "weight": 0.9,
     "title": "Pop star launches new perfume line in London",
     "summary": "Fans queued for hours.",
     "url": "https://example.com/sim/celebrity",
@@ -130,7 +181,10 @@
   },
   {
     "id": "sim-podcast",
-    "source_id": "cnbc_top", "source_name": "CNBC", "official": false, "weight": 1.0,
+    "source_id": "cnbc_top",
+    "source_name": "CNBC",
+    "official": false,
+    "weight": 1.0,
     "title": "Podcast: What the Fed's next move means for your mortgage",
     "summary": "Our weekly recap and explainer.",
     "url": "https://example.com/sim/podcast",
@@ -138,10 +192,49 @@
   },
   {
     "id": "sim-resign",
-    "source_id": "bbc_business", "source_name": "BBC Business", "official": false, "weight": 0.9,
+    "source_id": "bbc_business",
+    "source_name": "BBC Business",
+    "official": false,
+    "weight": 0.9,
     "title": "US Treasury Secretary resigns unexpectedly",
     "summary": "The resignation takes effect immediately; a deputy will serve as acting secretary.",
     "url": "https://example.com/sim/treasury-resign",
     "expect": "urgent"
+  },
+  {
+    "id": "sim-pf-guidance",
+    "source_id": "portfolio",
+    "source_name": "Yahoo Finance (AAPL)",
+    "tickers": [
+      "AAPL"
+    ],
+    "title": "Apple cuts full-year revenue guidance as iPhone demand slumps in China",
+    "summary": "The company lowered its outlook for the fiscal year citing weaker demand.",
+    "url": "https://example.com/sim/aapl-guidance",
+    "expect": "important"
+  },
+  {
+    "id": "sim-pf-edgar",
+    "source_id": "portfolio",
+    "source_name": "SEC EDGAR",
+    "official": true,
+    "weight": 1.1,
+    "tickers": [
+      "GOOGL"
+    ],
+    "event_hint": "management",
+    "title": "Alphabet Inc.: 8-K filing, Departure of Directors or Certain Officers; Election of Directors",
+    "summary": "Filed: 2026-11-30 Item 5.02: Departure of Directors or Certain Officers",
+    "url": "https://example.com/sim/googl-8k",
+    "expect": "important"
+  },
+  {
+    "id": "sim-pf-constituent",
+    "source_id": "mw_topstories",
+    "source_name": "MarketWatch",
+    "title": "Microsoft declares quarterly dividend of $0.91 per share",
+    "summary": "The board declared a regular quarterly dividend.",
+    "url": "https://example.com/sim/msft-dividend",
+    "expect": "info"
   }
 ]

@@ -38,6 +38,8 @@ class RawItem:
     external_id: str | None = None
     official: bool = False
     weight: float = 1.0
+    tickers: tuple[str, ...] = ()  # companies the source says the item is about (portfolio feeds)
+    event_hint: str = ""  # event kind from structured data, e.g. an SEC form type
 
 
 @dataclass
@@ -55,6 +57,8 @@ class NewsItem:
     official: bool
     weight: float
     tokens: frozenset[str] = field(default_factory=frozenset)
+    tickers: tuple[str, ...] = ()
+    event_hint: str = ""
 
     @property
     def text(self) -> str:
@@ -147,3 +151,5 @@ class Alert:
     original_language: bool = True  # True when headline/summary are the source's own text
     event_type: str = ""  # primary rule topic (or "portfolio:<kind>"), used by the market feedback loop
     history: Any = None  # market.stats.HistoryHint: how similar events moved markets before
+    portfolio: Any = None  # portfolio.matcher.PortfolioMatch when the item touches your holdings
+    channel: str = "general"  # "portfolio" when portfolio thresholds made it pushable (own quiet hours)

@@ -42,6 +42,8 @@ def load_scenarios(path: Path | None = None) -> list[Scenario]:
                     external_id=row.get("id", f"sim-{i}"),
                     official=bool(row.get("official", False)),
                     weight=float(row.get("weight", 1.0)),
+                    tickers=tuple(row.get("tickers", [])),
+                    event_hint=row.get("event_hint", ""),
                 ),
                 expect=row.get("expect", "info"),
                 market={k: float(v) for k, v in row.get("market", {}).items()},

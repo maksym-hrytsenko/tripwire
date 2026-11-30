@@ -26,10 +26,14 @@ from .market.prices import BinanceProvider, ProviderRouter, SimulatedPrices, Yah
 from .market.stats import ImpactStats
 from .market.tracker import ReactionTracker
 from .monitoring.metrics import Metrics
+from .portfolio.matcher import PortfolioMatcher
+from .portfolio.service import PortfolioService
+from .private import PrivateStore
+from .sources.portfolio import CikDirectory, PortfolioSource
 from .pipeline.ai import AiAssessor
 from .pipeline.pipeline import Pipeline
 from .pipeline.rules import RuleBook
-from .sources.base import Source, SourceState, build_sources
+from .sources.base import Source, SourceInfo, SourceState, build_sources
 from .sources.simulator import SimulatorSource, load_scenarios
 from .storage import Database, PreferencesStore
 
@@ -67,6 +71,19 @@ class App:
         for warning in warnings:
             log.warning(warning)
 
+        self.private, self.portfolio = self._build_private(), None
+        if self.private is not None:
+            self.portfolio = PortfolioService(self.private)
+            self.portfolio.seed_from_file(self._portfolio_file())
+            if not settings.simulation:  # simulated news already carry portfolio scenarios
+                self.sources.append(PortfolioSource(
+                    SourceInfo(id="portfolio", name="Портфель: новини компаній", kind="portfolio",
+                               interval=settings.portfolio_interval, official=True),
+                    self.portfolio.portfolio, finnhub_key=settings.finnhub_api_key,
+                    constituent_feeds=settings.portfolio_constituent_feeds, use_yahoo=settings.portfolio_yahoo_rss,
+                ))
+        self.cik_directory = CikDirectory()
+
         self.ai = None
         if settings.ai_available:
             self.ai = AiAssessor.create(
@@ -88,6 +105,7 @@ class App:
             max_item_age=timedelta(minutes=settings.max_item_age_minutes),
             metrics=self.metrics,
             market=self.market,
+            portfolio=PortfolioMatcher(self.portfolio.portfolio) if self.portfolio else None,
         )
         self.notifier = Notifier(
             self.telegram, settings.owner_id, self.rules, lambda: self.prefs.current, self.db,
@@ -106,10 +124,26 @@ class App:
             ai_budget=settings.ai_daily_budget_usd,
             send_test=lambda: self.notifier.deliver(sample_alerts()),
             market=self.market,
+            portfolio=self.portfolio,
+            http=self.http,
         )
         self.health = HealthServer(settings.health_host, settings.health_port, self.health_status, self.metrics.render)
         self._stop = asyncio.Event()
         self._process_lock = asyncio.Lock()
+
+    def _build_private(self) -> PrivateStore | None:
+        if self.settings.simulation:
+            return PrivateStore.ephemeral()
+        if not self.settings.private_data_key:
+            log.warning("PRIVATE_DATA_KEY is not set: portfolio and tax features are off (tripwire keygen)")
+            return None
+        return PrivateStore(self.settings.private_path, self.settings.private_data_key)
+
+    def _portfolio_file(self) -> Path:
+        path = self.settings.portfolio_file
+        if self.settings.simulation and not path.is_file():
+            return Path("config/portfolio.example.toml")
+        return path
 
     def _build_market(self) -> MarketFeedback:
         catalog = AssetCatalog.load(self.settings.market_assets_file)
@@ -244,6 +278,17 @@ class App:
                 log.exception("market loop failed")
             await self._sleep(60)
 
+    async def portfolio_loop(self) -> None:
+        """Every 6 hours: SEC CIKs for new holdings, ETF constituents older than a week."""
+        assert self.portfolio is not None
+        while not self._stop.is_set():
+            try:
+                await self.portfolio.resolve_ciks(self.http, self.cik_directory)
+                await self.portfolio.refresh_etfs(self.http)
+            except Exception:
+                log.exception("portfolio refresh failed")
+            await self._sleep(6 * 3600)
+
     async def _sleep(self, seconds: float) -> None:
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._stop.wait(), timeout=seconds)
@@ -276,6 +321,8 @@ class App:
         tasks.append(asyncio.create_task(self.housekeeping_loop(), name="housekeeping"))
         if self.market is not None:
             tasks.append(asyncio.create_task(self.market_loop(), name="market"))
+        if self.portfolio is not None and not self.settings.simulation:
+            tasks.append(asyncio.create_task(self.portfolio_loop(), name="portfolio"))
         await self._stop.wait()
         log.info("shutting down")
         for task in tasks:

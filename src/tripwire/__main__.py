@@ -64,7 +64,14 @@ async def _simulate(args: argparse.Namespace) -> int:
             settings.anthropic_api_key, db, model=settings.llm_model, effort=settings.llm_effort,
             daily_budget_usd=settings.ai_daily_budget_usd, topic_ids=list(rules.topics),
         )
-    pipeline = Pipeline(db, rules, lambda: prefs, ai=ai, ai_min_rule_score=settings.ai_min_rule_score)
+    from .portfolio.matcher import PortfolioMatcher
+    from .portfolio.models import Portfolio
+
+    # The example portfolio keeps the expected outcomes deterministic; --portfolio tries your own.
+    portfolio = Portfolio.from_file(Path(args.portfolio or "config/portfolio.example.toml"))
+    prefs.portfolio_quiet_enabled = False
+    pipeline = Pipeline(db, rules, lambda: prefs, ai=ai, ai_min_rule_score=settings.ai_min_rule_score,
+                        portfolio=PortfolioMatcher(lambda: portfolio))
     scenarios = load_scenarios(Path(args.scenarios) if args.scenarios else None)
     now = datetime.now(timezone.utc)
     raw = [type(s.item)(**{**s.item.__dict__, "published_at": now}) for s in scenarios]
@@ -203,6 +210,15 @@ def cmd_check_sources(args: argparse.Namespace) -> int:
     return asyncio.run(_check_sources())
 
 
+def cmd_keygen(args: argparse.Namespace) -> int:
+    from .private import generate_key
+
+    print(generate_key())
+    print("Put it in .env as PRIVATE_DATA_KEY=... and keep a copy in a password manager: without it the "
+          "portfolio and tax data in data/private.enc cannot be read.", file=sys.stderr)
+    return 0
+
+
 def cmd_healthcheck(args: argparse.Namespace) -> int:
     port = load_settings(require_telegram=False).health_port
     try:
@@ -225,6 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     sim.add_argument("--ai", action="store_true", help="use the AI stage (real API calls, costs money)")
     sim.add_argument("--scenarios", help="JSON file with custom scenarios")
     sim.add_argument("--strict", action="store_true", help="exit 1 if results differ from expectations")
+    sim.add_argument("--portfolio", help="portfolio TOML to match against (default: config/portfolio.example.toml)")
     sim.set_defaults(func=cmd_simulate)
 
     simm = sub.add_parser("simulate-market", help="simulate news with price reactions and show the impact statistics")
@@ -236,6 +253,9 @@ def main(argv: list[str] | None = None) -> int:
 
     check = sub.add_parser("check-sources", help="fetch every configured source once and report")
     check.set_defaults(func=cmd_check_sources)
+
+    keygen = sub.add_parser("keygen", help="print a new PRIVATE_DATA_KEY for the encrypted portfolio and tax data")
+    keygen.set_defaults(func=cmd_keygen)
 
     health = sub.add_parser("healthcheck", help="probe the local /health endpoint (for Docker)")
     health.set_defaults(func=cmd_healthcheck)

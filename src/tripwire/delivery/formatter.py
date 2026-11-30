@@ -27,6 +27,12 @@ LABELS = {
         "history": "📈 <b>Раніше</b>: схожі події ({n}) рухали {asset} в середньому на {move} за {window}; "
         "помітний вплив у {k} з {n}. Це статистика минулого, не прогноз.",
         "windows": {"m": "{n} хв", "h": "{n} год", "d": "{n} дн."},
+        "portfolio": "Ваш портфель",
+        "direct": "пряма позиція",
+        "of_portfolio": "портфеля",
+        "via": "у {fund}: {w:.1f}% фонду",
+        "approx": "≈ {s:.2f}% вашого портфеля",
+        "total": "разом ≈ {s:.2f}%",
     },
     "en": {
         Severity.URGENT: "🔴 URGENT",
@@ -45,6 +51,12 @@ LABELS = {
         "history": "📈 <b>Before</b>: similar events ({n}) moved {asset} by {move} on average within {window}; "
         "a notable impact in {k} of {n}. Past statistics, not a forecast.",
         "windows": {"m": "{n} min", "h": "{n} h", "d": "{n} d"},
+        "portfolio": "Your portfolio",
+        "direct": "direct holding",
+        "of_portfolio": "of the portfolio",
+        "via": "in {fund}: {w:.1f}% of the fund",
+        "approx": "≈ {s:.2f}% of your portfolio",
+        "total": "total ≈ {s:.2f}%",
     },
 }
 
@@ -80,6 +92,8 @@ def format_alert(alert: Alert, rules: RuleBook, *, lang: str = "uk", tz: str = "
         parts.append(f"📊 <b>{labels['impact']}</b>: " + "; ".join(impact_lines))
     if alert.profile_impact:
         parts.append(f"💼 <b>{labels['for_you']}</b>: {esc(alert.profile_impact)}")
+    if alert.portfolio is not None:
+        parts.append(format_portfolio(alert.portfolio, labels, lang))
     if alert.history is not None:
         parts.append(format_history(alert.history, labels))
 
@@ -96,6 +110,31 @@ def format_alert(alert: Alert, rules: RuleBook, *, lang: str = "uk", tz: str = "
     if len(text) > MAX_MESSAGE:
         text = text[: MAX_MESSAGE - 1] + "…"
     return text
+
+
+def format_portfolio(match, labels: dict, lang: str) -> str:
+    """One entry per company: direct holding and/or the funds it sits in, plus the total share."""
+    by_ticker: dict[str, list] = {}
+    for e in match.exposures:
+        by_ticker.setdefault(e.ticker, []).append(e)
+    pieces = []
+    for ticker, exposures in list(by_ticker.items())[:4]:
+        details = []
+        for e in sorted(exposures, key=lambda e: bool(e.via)):
+            if e.via:
+                detail = labels["via"].format(fund=esc(e.via), w=e.fund_weight or 0.0)
+                if e.portfolio_share is not None:
+                    detail += ", " + labels["approx"].format(s=e.portfolio_share)
+            else:
+                detail = labels["direct"]
+                if e.portfolio_share is not None:
+                    detail += f" {e.portfolio_share:g}% {labels['of_portfolio']}"
+            details.append(detail)
+        shares = [e.portfolio_share for e in exposures if e.portfolio_share is not None]
+        if len(exposures) > 1 and len(shares) == len(exposures):
+            details.append(labels["total"].format(s=sum(shares)))
+        pieces.append(f"{esc(ticker)} ({'; '.join(details)})")
+    return f"💼 <b>{labels['portfolio']}</b> · {esc(match.kind.label(lang))}: " + " · ".join(pieces)
 
 
 def window_label(window: str, labels: dict) -> str:

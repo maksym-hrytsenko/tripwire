@@ -45,6 +45,21 @@ Alert / «важливо» ──→ market/tracker.py   рядки reactions (p
 
 Деталі, формули й провайдери: [MARKET_DATA.md](MARKET_DATA.md).
 
+## Портфель і особисті дані
+
+```
+config/portfolio.toml ─(перший старт)─→ private/store.py   data/private.enc, Fernet, ключ PRIVATE_DATA_KEY
+/portfolio, /etf ───────────────────→ portfolio/service.py  правки, CIK з SEC, склад ETF з CSV емітента (щотижня)
+                                              │
+sources/portfolio.py   EDGAR (8-K, 10-Q, Form 4, 13D) · Yahoo RSS · Finnhub · IR RSS, тикер у кожній новині
+                                              │ RawItem(tickers, event_hint)
+pipeline: portfolio/matcher.py   тикер / $AAPL / назва → позиції й складові ETF, тип події (portfolio/events.py)
+          оцінка портфеля → власні пороги й мінімальний рівень → Alert(channel="portfolio", portfolio=…)
+notifier: тихі години портфеля · formatter: 💼 частка в портфелі · market: тип portfolio:<kind>, акція компанії
+```
+
+Деталі: [PORTFOLIO.md](PORTFOLIO.md).
+
 ## Модулі
 
 | Шлях | Відповідальність |
@@ -52,15 +67,17 @@ Alert / «важливо» ──→ market/tracker.py   рядки reactions (p
 | `config.py` | змінні середовища (`.env`), перевірка значень |
 | `preferences.py` | налаштування користувача: пороги, теми, джерела, тихі години, мова, профіль |
 | `models.py` | `RawItem`, `NewsItem`, `RuleResult`, `AiResult`, `Alert`, `Severity` |
-| `sources/` | реєстр типів джерел і їх реалізації |
+| `sources/` | реєстр типів джерел і їх реалізації; `portfolio.py` — стрічки компаній з портфеля |
 | `pipeline/` | нормалізація, дедуплікація, правила, ШІ, оркестрація |
 | `market/` | ринкові дані (`prices`), каталог активів (`assets`, `data/assets.toml`), вимір реакції (`reaction`), планувальник вимірів (`tracker`), статистика впливу (`stats`), фасад для конвеєра (`feedback`), офлайн-симуляція (`simulation`) |
 | `delivery/` | форматування, політика доставки, клієнт Telegram |
 | `bot/` | команди, кнопки, тексти (українською) |
 | `storage/` | SQLite: новини, кластери подій, налаштування, стан джерел, кеш і витрати ШІ, відкладені сповіщення |
+| `private/` | зашифроване сховище особистих даних (`data/private.enc`) |
+| `portfolio/` | моделі позицій і складових ETF, сервіс (сховище, CIK, оновлення ETF), склад ETF з CSV, типи подій компаній, зіставлення новин з портфелем |
 | `monitoring/` | JSON-логи з маскуванням секретів, метрики, health-сервер |
 | `app.py` | збирає все докупи й керує задачами |
-| `__main__.py` | CLI: `run`, `simulate`, `simulate-market`, `check-sources`, `healthcheck` |
+| `__main__.py` | CLI: `run`, `simulate`, `simulate-market`, `keygen`, `check-sources`, `healthcheck` |
 
 ## Оцінка важливості
 

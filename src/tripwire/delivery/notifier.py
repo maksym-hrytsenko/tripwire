@@ -76,8 +76,10 @@ class Notifier:
 
     async def deliver(self, alerts: list[Alert]) -> None:
         prefs = self.prefs()
-        quiet = prefs.in_quiet_hours(self.local_now())
+        now = self.local_now()
         for alert in sorted(alerts, key=lambda a: (-a.severity, -a.score)):
+            # Portfolio news follow their own quiet hours.
+            quiet = prefs.in_portfolio_quiet_hours(now) if alert.channel == "portfolio" else prefs.in_quiet_hours(now)
             if prefs.paused:
                 self.metrics.inc("alerts_dropped_paused")
                 continue
@@ -101,7 +103,9 @@ class Notifier:
     async def flush_deferred(self) -> int:
         """Send one digest with everything held during quiet hours, once they are over."""
         prefs = self.prefs()
-        if prefs.paused or prefs.in_quiet_hours(self.local_now()) or self.db.deferred_count() == 0:
+        now = self.local_now()
+        if prefs.paused or prefs.in_quiet_hours(now) or prefs.in_portfolio_quiet_hours(now) \
+                or self.db.deferred_count() == 0:
             return 0
         entries = self.db.take_deferred()
         for start in range(0, len(entries), 25):

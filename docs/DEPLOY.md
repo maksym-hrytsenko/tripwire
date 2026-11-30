@@ -94,6 +94,8 @@ ssh root@<server> 'chown bot:bot /home/bot/tripwire/.env && chmod 600 /home/bot/
 | `HEALTH_HOST` / `HEALTH_PORT` | ні | `127.0.0.1` / `8080` | адреса health-сервера |
 | `LOG_LEVEL` / `LOG_FORMAT` | ні | `INFO` / `json` | `text` зручніше в терміналі |
 | `SIMULATION` | ні | `false` | симульовані новини замість реальних джерел |
+| `PRIVATE_DATA_KEY` | ні | – | ключ шифрування портфеля й лотів (`tripwire keygen`); без нього ці модулі вимкнені |
+| `PORTFOLIO_FILE` / `PORTFOLIO_INTERVAL` / `PORTFOLIO_CONSTITUENT_FEEDS` / `PORTFOLIO_YAHOO_RSS` | ні | `config/portfolio.toml` / `300` / `5` / `true` | портфель ([PORTFOLIO.md](PORTFOLIO.md)) |
 | `MARKET_ENABLED` | ні | `true` | вимір реакції ринку після новин ([MARKET_DATA.md](MARKET_DATA.md)) |
 | `REACTION_WINDOWS` | ні | `5m,1h,1d` | вікна виміру |
 | `IMPACT_Z` / `IMPACT_MAX_ADJUST` / `IMPACT_PRIOR_EVENTS` | ні | `2.0` / `15` / `10` | поріг впливу, максимальна поправка, «вага» правил на старті |
@@ -105,7 +107,7 @@ ssh root@<server> 'chown bot:bot /home/bot/tripwire/.env && chmod 600 /home/bot/
 
 ## Резервні копії
 
-`deploy.sh` перед кожним деплоєм робить копію `data/tripwire.db` у `data/backups/` (останні 7). Цінного там небагато: налаштування з бота й історія за 14 днів.
+`deploy.sh` перед кожним деплоєм робить копію `data/tripwire.db` і `data/private.enc` у `data/backups/` (останні 7). У базі налаштування з бота, історія новин за 14 днів і виміри реакції ринку. `private.enc` (портфель, лоти, продажі) — найцінніше: копія зашифрована тим самим ключем, тож зберігайте ключ окремо (менеджер паролів), інакше копія марна.
 
 ## Альтернатива: Docker
 

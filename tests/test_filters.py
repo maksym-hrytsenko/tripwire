@@ -59,6 +59,8 @@ def test_dedup_window_expires():
 
 @pytest.mark.parametrize("scenario", load_scenarios(), ids=lambda s: s.item.external_id)
 def test_rules_match_scenario_expectations(scenario, rules, prefs):
+    if scenario.item.external_id.startswith("sim-pf-"):
+        pytest.skip("portfolio scenario: needs the portfolio matcher (tests/test_portfolio.py, make simulate)")
     if scenario.expect == "duplicate":
         pytest.skip("handled by deduplication")
     result = RuleScorer(rules).score(normalize(scenario.item), prefs)

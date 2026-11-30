@@ -1,0 +1,36 @@
+# Your holdings: copied to config/portfolio.toml (not committed). On the first start the bot moves
+# them into the encrypted store (data/private.enc, key PRIVATE_DATA_KEY in .env); after that edit
+# them with /portfolio in the bot, and this file may be deleted.
+#
+# Fields:
+#   ticker        exchange ticker (required)
+#   kind          stock | etf (ETCs such as physical gold count as etf)
+#   weight        share of your portfolio in percent (optional; used for "≈ 1.8 % of your portfolio")
+#   name          company or fund name; also searched for in news
+#   aliases       extra names to look for ("Google" for Alphabet)
+#   price_symbol  Yahoo Finance symbol when it differs from the ticker (VUAA.DE, 1810.HK)
+#   ir_rss        investor-relations RSS feed of the company, if any
+#   holdings_url  ETF: CSV with the fund's holdings from the issuer site (iShares: "Download holdings")
+#   constituents  ETF: top positions as [ticker, name, weight %] when there is no CSV
+
+[[holding]]
+ticker = "VUAA"
+kind = "etf"
+weight = 40
+name = "Vanguard S&P 500 UCITS ETF (Acc)"
+price_symbol = "VUAA.DE"
+constituents = [
+  ["AAPL", "Apple", 7.0],
+  ["MSFT", "Microsoft", 6.5],
+]
+
+[[holding]]
+ticker = "AAPL"
+weight = 10
+name = "Apple Inc."
+
+[[holding]]
+ticker = "GOOGL"
+weight = 5
+name = "Alphabet Inc."
+aliases = ["Google"]

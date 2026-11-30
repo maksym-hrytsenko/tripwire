@@ -14,6 +14,11 @@ if [ -f "$APP_DIR/data/tripwire.db" ]; then
         && ls -1t data/backups/*.db | tail -n +8 | xargs -r rm --"
 fi
 
+if [ -f "$APP_DIR/data/private.enc" ]; then
+    as_bot "mkdir -p data/backups && cp -p data/private.enc data/backups/private-\$(date +%Y%m%d-%H%M%S).enc \
+        && ls -1t data/backups/private-*.enc | tail -n +8 | xargs -r rm --"
+fi
+
 echo "==> Fetching $REF"
 as_bot "git fetch --quiet --tags --force origin"
 if as_bot "git rev-parse --quiet --verify 'refs/remotes/origin/$REF'" >/dev/null; then

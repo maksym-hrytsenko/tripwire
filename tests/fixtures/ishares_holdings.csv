@@ -1,0 +1,14 @@
+iShares Core S&P 500 UCITS ETF
+Fund Holdings as of,"Nov 27, 2026"
+Inception Date,"May 19, 2010"
+Shares Outstanding,"100,000,000.00"
+ 
+Ticker,Name,Sector,Asset Class,Market Value,Weight (%),Notional Value,Shares,Price,Location,Exchange,Currency
+"NVDA","NVIDIA CORP","Information Technology","Equity","8,000,000.00","7.60","8,000,000.00","40,000.00","200.00","United States","NASDAQ","USD"
+"AAPL","APPLE INC","Information Technology","Equity","7,000,000.00","6.90","7,000,000.00","25,000.00","280.00","United States","NASDAQ","USD"
+"MSFT","MICROSOFT CORP","Information Technology","Equity","6,500,000.00","6.20","6,500,000.00","13,000.00","500.00","United States","NASDAQ","USD"
+"META","META PLATFORMS INC CLASS A","Communication","Equity","3,000,000.00","2.90","3,000,000.00","4,000.00","750.00","United States","NASDAQ","USD"
+"USD","USD CASH","Cash and/or Derivatives","Cash","500,000.00","0.48","500,000.00","500,000.00","1.00","United States","-","USD"
+"ESZ6","S&P500 EMINI DEC 26","Cash and/or Derivatives","Futures","0.00","0.00","1,000,000.00","4.00","6,000.00","United States","Chicago Mercantile Exchange","USD"
+ 
+"The content contained herein is owned or licensed by BlackRock"

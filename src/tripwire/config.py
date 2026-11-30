@@ -67,6 +67,11 @@ class Settings:
     impact_max_adjust: int = 15
     impact_prior_events: int = 10
     market_assets_file: Path | None = None
+    private_data_key: str | None = None
+    portfolio_file: Path = Path("config/portfolio.toml")
+    portfolio_interval: int = 300
+    portfolio_constituent_feeds: int = 5
+    portfolio_yahoo_rss: bool = True
 
     @property
     def db_path(self) -> Path:
@@ -78,7 +83,12 @@ class Settings:
 
     def secrets(self) -> list[str]:
         """Values that must never appear in logs."""
-        return [s for s in (self.telegram_bot_token, self.anthropic_api_key, self.finnhub_api_key) if s]
+        return [s for s in (self.telegram_bot_token, self.anthropic_api_key, self.finnhub_api_key,
+                            self.private_data_key) if s]
+
+    @property
+    def private_path(self) -> Path:
+        return self.data_dir / "private.enc"
 
 
 def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram: bool = True) -> Settings:
@@ -150,4 +160,9 @@ def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram:
         impact_max_adjust=num("IMPACT_MAX_ADJUST", 15, int),
         impact_prior_events=num("IMPACT_PRIOR_EVENTS", 10, int),
         market_assets_file=Path(assets_file) if assets_file else None,
+        private_data_key=env.get("PRIVATE_DATA_KEY", "").strip() or None,
+        portfolio_file=Path(env.get("PORTFOLIO_FILE", "config/portfolio.toml")),
+        portfolio_interval=max(60, num("PORTFOLIO_INTERVAL", 300, int)),
+        portfolio_constituent_feeds=num("PORTFOLIO_CONSTITUENT_FEEDS", 5, int),
+        portfolio_yahoo_rss=_bool(env.get("PORTFOLIO_YAHOO_RSS"), True),
     )

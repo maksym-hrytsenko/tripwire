@@ -16,6 +16,7 @@ from ..preferences import Preferences
 from ..sources.base import SourceInfo
 from ..storage import Database, PreferencesStore
 from . import texts
+from .portfolio_commands import PortfolioCommands
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ class Reply:
         }
 
 
-class BotController:
+class BotController(PortfolioCommands):
     def __init__(
         self,
         *,
@@ -56,6 +57,8 @@ class BotController:
         ai_budget: float,
         send_test: Callable[[], Awaitable[None]] | None = None,
         market: Any = None,
+        portfolio: Any = None,
+        http: Any = None,
     ):
         self.telegram = telegram
         self.owner_id = owner_id
@@ -69,6 +72,8 @@ class BotController:
         self.ai_budget = ai_budget
         self.send_test = send_test
         self.market = market  # market.feedback.MarketFeedback or None
+        self.portfolio = portfolio  # portfolio.service.PortfolioService or None (no PRIVATE_DATA_KEY)
+        self.http = http
 
     # --- update dispatch ---------------------------------------------------
 

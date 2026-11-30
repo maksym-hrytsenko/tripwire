@@ -35,6 +35,8 @@ HELP = (
     "/ai on|off – оцінка ШІ\n"
     "/pause · /resume – призупинити чи відновити сповіщення\n"
     "/last – останні сповіщення\n"
+    "/portfolio – ваш портфель: акції й ETF, новини саме про ці компанії, окремі пороги й тихі години\n"
+    "/etf VUAA – склад фонду; новина про складову покаже її частку у вашому портфелі\n"
     "/impact – які типи новин і джерела справді рухають ринок · /impact recent – останні вимірювання\n"
     "/status – стан джерел, витрати на ШІ\n"
     "/test – пробні сповіщення\n"
@@ -42,6 +44,21 @@ HELP = (
     "Під час тихих годин «важливо» накопичуються й приходять одним зведенням після їх завершення; "
     "«терміново» поводиться так, як задано в /quiet urgent.\n\n"
     + DISCLAIMER
+)
+
+PRIVATE_OFF = (
+    "Портфель і податки вимкнено: немає ключа шифрування. На сервері: `tripwire keygen`, "
+    "впишіть ключ у .env як PRIVATE_DATA_KEY і перезапустіть бота."
+)
+PORTFOLIO_USAGE = (
+    "Команди: /portfolio add TICKER [etf] [12%] [symbol=VUAA.DE] [name=Назва] · /portfolio remove TICKER · "
+    "/portfolio weight TICKER 12 · /portfolio alias TICKER Google, Alphabet · "
+    "/portfolio thresholds 75 40 · /portfolio level important|urgent · /portfolio quiet 22:00-08:00|off · "
+    "/etf TICKER"
+)
+ETF_USAGE = (
+    "Склад ETF: /etf VUAA url <посилання на CSV емітента> (автооновлення щотижня) · "
+    "/etf VUAA set AAPL 7.0, MSFT 6.5, NVDA 6.8 · /etf VUAA refresh"
 )
 
 IMPACT_OFF = "Відстеження реакції ринку вимкнено (MARKET_ENABLED=false)."
@@ -69,6 +86,7 @@ COMMANDS = [
     ("sources", "Джерела"),
     ("thresholds", "Пороги важливості"),
     ("quiet", "Тихі години"),
+    ("portfolio", "Мій портфель"),
     ("impact", "Реальний вплив новин"),
     ("assets", "Мої активи"),
     ("lang", "Мова сповіщень"),

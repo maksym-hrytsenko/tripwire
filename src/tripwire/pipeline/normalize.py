@@ -114,4 +114,6 @@ def normalize(raw: RawItem, now: datetime | None = None) -> NewsItem:
         official=raw.official,
         weight=raw.weight,
         tokens=title_tokens(title),
+        tickers=tuple(t.upper() for t in raw.tickers),
+        event_hint=raw.event_hint,
     )

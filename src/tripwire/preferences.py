@@ -39,6 +39,13 @@ class Preferences:
     keywords: list[str] = field(default_factory=list)
     regions: list[str] = field(default_factory=list)
     notes: str = ""  # free-form context for the AI ("salary in UAH, savings in USD...")
+    # News about your own holdings: separate thresholds, lowest pushed level and quiet hours.
+    portfolio_urgent_threshold: int = 75
+    portfolio_important_threshold: int = 40
+    portfolio_min_severity: str = "important"
+    portfolio_quiet_enabled: bool = True
+    portfolio_quiet_start: str = "22:00"
+    portfolio_quiet_end: str = "08:00"
 
     # --- derived helpers -------------------------------------------------
 
@@ -53,6 +60,17 @@ class Preferences:
     def min_push_severity(self) -> Severity:
         return Severity.parse(self.min_severity)
 
+    def portfolio_severity_for(self, score: int) -> Severity:
+        if score >= self.portfolio_urgent_threshold:
+            return Severity.URGENT
+        if score >= self.portfolio_important_threshold:
+            return Severity.IMPORTANT
+        return Severity.INFO
+
+    @property
+    def portfolio_min_push_severity(self) -> Severity:
+        return Severity.parse(self.portfolio_min_severity)
+
     def topic_enabled(self, topic: str) -> bool:
         return topic not in self.topics_disabled
 
@@ -60,14 +78,10 @@ class Preferences:
         return source_id not in self.sources_disabled
 
     def in_quiet_hours(self, now: datetime) -> bool:
-        if not self.quiet_enabled:
-            return False
-        start, end, current = parse_hhmm(self.quiet_start), parse_hhmm(self.quiet_end), now.time()
-        if start == end:
-            return False
-        if start < end:
-            return start <= current < end
-        return current >= start or current < end
+        return self.quiet_enabled and _within(now, self.quiet_start, self.quiet_end)
+
+    def in_portfolio_quiet_hours(self, now: datetime) -> bool:
+        return self.portfolio_quiet_enabled and _within(now, self.portfolio_quiet_start, self.portfolio_quiet_end)
 
     def profile_text(self) -> str:
         """Stable textual description of the user's situation for the model prompt."""
@@ -97,6 +111,12 @@ class Preferences:
             raise ValueError(f"lang must be one of {LANGUAGES}")
         parse_hhmm(self.quiet_start)
         parse_hhmm(self.quiet_end)
+        if not 0 <= self.portfolio_important_threshold <= self.portfolio_urgent_threshold <= 100:
+            raise ValueError("portfolio thresholds must be within 0..100, important not above urgent")
+        if self.portfolio_min_severity not in ("important", "urgent"):
+            raise ValueError("portfolio_min_severity must be important or urgent")
+        parse_hhmm(self.portfolio_quiet_start)
+        parse_hhmm(self.portfolio_quiet_end)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -127,6 +147,17 @@ class Preferences:
         for key in ("assets", "keywords", "regions", "notes"):
             if key in profile:
                 data[key] = profile[key]
+        pa = raw.get("portfolio_alerts", {})
+        for key, field_name in (
+            ("urgent_threshold", "portfolio_urgent_threshold"),
+            ("important_threshold", "portfolio_important_threshold"),
+            ("min_severity", "portfolio_min_severity"),
+            ("quiet_enabled", "portfolio_quiet_enabled"),
+            ("quiet_start", "portfolio_quiet_start"),
+            ("quiet_end", "portfolio_quiet_end"),
+        ):
+            if key in pa:
+                data[field_name] = pa[key]
         if "lang" in raw:
             data["lang"] = raw["lang"]
         if "topics_disabled" in raw:
@@ -134,3 +165,12 @@ class Preferences:
         if "sources_disabled" in raw:
             data["sources_disabled"] = raw["sources_disabled"]
         return cls.from_dict(data)
+
+
+def _within(now: datetime, start_s: str, end_s: str) -> bool:
+    start, end, current = parse_hhmm(start_s), parse_hhmm(end_s), now.time()
+    if start == end:
+        return False
+    if start < end:
+        return start <= current < end
+    return current >= start or current < end

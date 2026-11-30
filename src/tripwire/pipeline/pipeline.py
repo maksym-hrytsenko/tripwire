@@ -18,6 +18,7 @@ from .rules import RuleBook, RuleScorer
 
 if TYPE_CHECKING:
     from ..market.feedback import MarketFeedback
+    from ..portfolio.matcher import PortfolioMatcher
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +51,7 @@ class Pipeline:
         metrics: Metrics | None = None,
         dedup: Deduplicator | None = None,
         market: "MarketFeedback | None" = None,
+        portfolio: "PortfolioMatcher | None" = None,
     ):
         self.db = db
         self.rules = rules
@@ -61,6 +63,7 @@ class Pipeline:
         self.metrics = metrics or Metrics()
         self.dedup = dedup or Deduplicator()
         self.market = market
+        self.portfolio = portfolio
         self._warm_up()
 
     def _warm_up(self) -> None:
@@ -124,16 +127,19 @@ class Pipeline:
             extra_sources = max(0, len(result.cluster_sources) - 1)
             rule_result = self.scorer.score(item, prefs, extra_sources=extra_sources)
             enabled_topics = [t for t in rule_result.topics if prefs.topic_enabled(t)]
-            if rule_result.topics and not enabled_topics and not rule_result.profile_hits:
+            match = self.portfolio.match(item) if self.portfolio is not None else None
+            if rule_result.topics and not enabled_topics and not rule_result.profile_hits and match is None:
                 record(rule_result.score, Severity.IGNORE)
                 self.metrics.inc("items_filtered_topic")
                 decisions.append(Decision(item.id, item.title, "filtered", rule_result.score, reasons=rule_result.reasons))
                 continue
 
             event_type = rule_result.topics[0] if rule_result.topics else "other"
+            if match is not None and (match.kind.id != "other" or not rule_result.topics):
+                event_type = match.event_type
             reasons = list(rule_result.reasons)
             history_adjust = 0
-            if self.market is not None and rule_result.score > 0:
+            if self.market is not None and (rule_result.score > 0 or match is not None):
                 history_adjust, why = self.market.adjustment(event_type, item.source_id)
                 if history_adjust:
                     reasons.append(why)
@@ -151,13 +157,23 @@ class Pipeline:
                 reasons.append(f"ai importance {ai_result.importance} ({ai_result.severity})")
 
             severity = prefs.severity_for(score)
+            channel = "general"
+            if match is not None:
+                p_score = match.score(score)
+                p_severity = prefs.portfolio_severity_for(p_score)
+                reasons.append(f"portfolio {match.tickers} {match.kind.id} -> {p_score}")
+                if p_severity >= prefs.portfolio_min_push_severity and (
+                    severity < prefs.min_push_severity or p_severity >= severity
+                ):
+                    channel, severity, score = "portfolio", p_severity, max(score, p_score)
             record(score, severity)
             if self.market is not None:
                 try:
-                    self.market.track(item, event_type, severity)
+                    self.market.track(item, event_type, severity, _ticker_assets(match))
                 except Exception:  # the feedback loop must never block alerts
                     log.exception("reaction tracking failed")
-            if severity < prefs.min_push_severity:
+            push_floor = prefs.portfolio_min_push_severity if channel == "portfolio" else prefs.min_push_severity
+            if severity < push_floor:
                 self.metrics.inc("items_below_threshold")
                 decisions.append(Decision(item.id, item.title, "below_threshold", score, severity, reasons))
                 continue
@@ -192,6 +208,8 @@ class Pipeline:
                     original_language=original,
                     event_type=event_type,
                     history=self.market.hint(event_type) if self.market is not None else None,
+                    portfolio=match,
+                    channel=channel,
                 )
             )
             decisions.append(Decision(item.id, item.title, "alert", score, severity, reasons))
@@ -204,3 +222,19 @@ class Pipeline:
 
 def _clamp(score: float) -> int:
     return int(max(0, min(100, round(score))))
+
+
+def _ticker_assets(match) -> list:
+    """The companies themselves, as price series to watch (at most two, direct holdings first)."""
+    if match is None:
+        return []
+    from ..market.assets import Asset
+
+    seen, assets = set(), []
+    for e in sorted(match.exposures, key=lambda e: bool(e.via)):
+        if e.ticker in seen or len(assets) >= 2:
+            continue
+        seen.add(e.ticker)
+        assets.append(Asset(id=f"T:{e.ticker}", label=e.ticker, provider="yahoo", symbol=e.symbol or e.ticker,
+                            kind="stock", delay_minutes=2))
+    return assets
