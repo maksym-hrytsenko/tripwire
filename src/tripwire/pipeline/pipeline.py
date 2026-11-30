@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Iterable
+from typing import TYPE_CHECKING, Callable, Iterable
 
 from ..models import Alert, RawItem, Severity
 from ..monitoring.metrics import Metrics
@@ -15,6 +15,9 @@ from .ai import AiAssessor
 from .dedup import Deduplicator, DedupKind
 from .normalize import normalize
 from .rules import RuleBook, RuleScorer
+
+if TYPE_CHECKING:
+    from ..market.feedback import MarketFeedback
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +49,7 @@ class Pipeline:
         max_item_age: timedelta = timedelta(hours=3),
         metrics: Metrics | None = None,
         dedup: Deduplicator | None = None,
+        market: "MarketFeedback | None" = None,
     ):
         self.db = db
         self.rules = rules
@@ -56,6 +60,7 @@ class Pipeline:
         self.max_item_age = max_item_age
         self.metrics = metrics or Metrics()
         self.dedup = dedup or Deduplicator()
+        self.market = market
         self._warm_up()
 
     def _warm_up(self) -> None:
@@ -125,20 +130,33 @@ class Pipeline:
                 decisions.append(Decision(item.id, item.title, "filtered", rule_result.score, reasons=rule_result.reasons))
                 continue
 
-            score = rule_result.score
+            event_type = rule_result.topics[0] if rule_result.topics else "other"
+            reasons = list(rule_result.reasons)
+            history_adjust = 0
+            if self.market is not None and rule_result.score > 0:
+                history_adjust, why = self.market.adjustment(event_type, item.source_id)
+                if history_adjust:
+                    reasons.append(why)
+            score = _clamp(rule_result.score + history_adjust)
             ai_result = None
             if self.ai is not None and prefs.ai_enabled and score >= self.ai_min_rule_score:
                 ai_result = await self.ai.assess(item, rule_result, prefs, len(result.cluster_sources))
                 self.metrics.inc("ai_cache_hits" if ai_result and ai_result.cached else "ai_calls")
-            reasons = list(rule_result.reasons)
             if ai_result is not None:
-                score = round(AI_WEIGHT * ai_result.importance + (1 - AI_WEIGHT) * rule_result.score)
+                score = _clamp(
+                    round(AI_WEIGHT * ai_result.importance + (1 - AI_WEIGHT) * rule_result.score) + history_adjust
+                )
                 if ai_result.severity == "ignore":
                     score = min(score, prefs.important_threshold - 1)
                 reasons.append(f"ai importance {ai_result.importance} ({ai_result.severity})")
 
             severity = prefs.severity_for(score)
             record(score, severity)
+            if self.market is not None:
+                try:
+                    self.market.track(item, event_type, severity)
+                except Exception:  # the feedback loop must never block alerts
+                    log.exception("reaction tracking failed")
             if severity < prefs.min_push_severity:
                 self.metrics.inc("items_below_threshold")
                 decisions.append(Decision(item.id, item.title, "below_threshold", score, severity, reasons))
@@ -172,6 +190,8 @@ class Pipeline:
                     extra_sources=extra_sources,
                     ai_used=ai_result is not None,
                     original_language=original,
+                    event_type=event_type,
+                    history=self.market.hint(event_type) if self.market is not None else None,
                 )
             )
             decisions.append(Decision(item.id, item.title, "alert", score, severity, reasons))
@@ -180,3 +200,7 @@ class Pipeline:
                 extra={"item": item.id, "score": score, "severity": severity.key, "source": item.source_id},
             )
         return alerts, decisions
+
+
+def _clamp(score: float) -> int:
+    return int(max(0, min(100, round(score))))

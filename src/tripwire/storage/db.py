@@ -93,6 +93,18 @@ class Database:
         with self._lock:
             return self._conn.execute(sql, params)
 
+    # Generic access for modules that own their tables (market/, portfolio/, tax/).
+
+    def execute(self, sql: str, params: tuple | dict = ()) -> sqlite3.Cursor:
+        return self._exec(sql, params)
+
+    def query(self, sql: str, params: tuple | dict = ()) -> list[sqlite3.Row]:
+        return self._exec(sql, params).fetchall()
+
+    def ensure_schema(self, script: str) -> None:
+        with self._lock:
+            self._conn.executescript(script)
+
     def ping(self) -> bool:
         return self._exec("SELECT 1").fetchone()[0] == 1
 

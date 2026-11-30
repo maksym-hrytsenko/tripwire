@@ -94,6 +94,10 @@ ssh root@<server> 'chown bot:bot /home/bot/tripwire/.env && chmod 600 /home/bot/
 | `HEALTH_HOST` / `HEALTH_PORT` | ні | `127.0.0.1` / `8080` | адреса health-сервера |
 | `LOG_LEVEL` / `LOG_FORMAT` | ні | `INFO` / `json` | `text` зручніше в терміналі |
 | `SIMULATION` | ні | `false` | симульовані новини замість реальних джерел |
+| `MARKET_ENABLED` | ні | `true` | вимір реакції ринку після новин ([MARKET_DATA.md](MARKET_DATA.md)) |
+| `REACTION_WINDOWS` | ні | `5m,1h,1d` | вікна виміру |
+| `IMPACT_Z` / `IMPACT_MAX_ADJUST` / `IMPACT_PRIOR_EVENTS` | ні | `2.0` / `15` / `10` | поріг впливу, максимальна поправка, «вага» правил на старті |
+| `MARKET_ASSETS_FILE` | ні | – | власний список активів і барометрів |
 
 ## Health і логи
 

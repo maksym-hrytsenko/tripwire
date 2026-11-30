@@ -37,7 +37,8 @@
     "title": "Monetary policy decisions",
     "summary": "The Governing Council today decided to keep the three key ECB interest rates unchanged.",
     "url": "https://example.com/sim/ecb",
-    "expect": "important"
+    "expect": "important",
+    "market": {"EURUSD": -0.5, "UST10Y": 0}
   },
   {
     "id": "sim-nbu",

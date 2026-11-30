@@ -20,6 +20,11 @@ from .config import Settings
 from .delivery.notifier import Notifier
 from .delivery.telegram import TelegramClient, TelegramError
 from .monitoring.health import HealthServer
+from .market.assets import AssetCatalog
+from .market.feedback import MarketFeedback
+from .market.prices import BinanceProvider, ProviderRouter, SimulatedPrices, YahooChartProvider
+from .market.stats import ImpactStats
+from .market.tracker import ReactionTracker
 from .monitoring.metrics import Metrics
 from .pipeline.ai import AiAssessor
 from .pipeline.pipeline import Pipeline
@@ -73,6 +78,7 @@ class App:
                 topic_ids=list(self.rules.topics),
                 headline_only=settings.ai_input == "headline",
             )
+        self.market = self._build_market() if settings.market_enabled else None
         self.pipeline = Pipeline(
             self.db,
             self.rules,
@@ -81,6 +87,7 @@ class App:
             ai_min_rule_score=settings.ai_min_rule_score,
             max_item_age=timedelta(minutes=settings.max_item_age_minutes),
             metrics=self.metrics,
+            market=self.market,
         )
         self.notifier = Notifier(
             self.telegram, settings.owner_id, self.rules, lambda: self.prefs.current, self.db,
@@ -98,10 +105,33 @@ class App:
             ai_model=settings.llm_model if self.ai else None,
             ai_budget=settings.ai_daily_budget_usd,
             send_test=lambda: self.notifier.deliver(sample_alerts()),
+            market=self.market,
         )
         self.health = HealthServer(settings.health_host, settings.health_port, self.health_status, self.metrics.render)
         self._stop = asyncio.Event()
         self._process_lock = asyncio.Lock()
+
+    def _build_market(self) -> MarketFeedback:
+        catalog = AssetCatalog.load(self.settings.market_assets_file)
+        if self.settings.simulation:
+            sim = SimulatedPrices(
+                session_symbols={a.symbol for a in catalog.assets.values() if not a.around_the_clock},
+                bases={a.symbol: 4.0 for a in catalog.assets.values() if a.measure == "diff"},
+            )
+            router = ProviderRouter({"yahoo": sim, "binance": sim})
+        else:
+            # Yahoo rejects obvious bot user agents; its client gets a generic one.
+            self.market_http = httpx.AsyncClient(
+                timeout=httpx.Timeout(20.0, connect=10.0), headers={"User-Agent": "Mozilla/5.0"}
+            )
+            router = ProviderRouter({"yahoo": YahooChartProvider(self.market_http), "binance": BinanceProvider(self.http)})
+        windows = list(self.settings.reaction_windows)
+        tracker = ReactionTracker(self.db, router, windows)
+        stats = ImpactStats(
+            self.db, windows=windows, z_threshold=self.settings.impact_z,
+            max_adjust=self.settings.impact_max_adjust, prior_events=self.settings.impact_prior_events,
+        )
+        return MarketFeedback(catalog, tracker, stats)
 
     # --- health -----------------------------------------------------------------
 
@@ -200,6 +230,20 @@ class App:
                 log.exception("housekeeping failed")
             await self._sleep(60)
 
+    async def market_loop(self) -> None:
+        """Measures due market reactions once a minute."""
+        assert self.market is not None
+        while not self._stop.is_set():
+            try:
+                done = await self.market.tracker.process_due()
+                if done:
+                    self.market.stats.invalidate()
+                    self.metrics.inc("reactions_measured", done)
+                self.metrics.set("reactions_pending", self.market.tracker.pending_count())
+            except Exception:
+                log.exception("market loop failed")
+            await self._sleep(60)
+
     async def _sleep(self, seconds: float) -> None:
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._stop.wait(), timeout=seconds)
@@ -230,6 +274,8 @@ class App:
         tasks = [asyncio.create_task(self.poll_source(s), name=f"poll:{s.info.id}") for s in self.sources]
         tasks.append(asyncio.create_task(self.updates_loop(), name="updates"))
         tasks.append(asyncio.create_task(self.housekeeping_loop(), name="housekeeping"))
+        if self.market is not None:
+            tasks.append(asyncio.create_task(self.market_loop(), name="market"))
         await self._stop.wait()
         log.info("shutting down")
         for task in tasks:
@@ -238,4 +284,6 @@ class App:
         await self.health.stop()
         await self.http.aclose()
         await self.tg_http.aclose()
+        if getattr(self, "market_http", None) is not None:
+            await self.market_http.aclose()
         self.db.close()

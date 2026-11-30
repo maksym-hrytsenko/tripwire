@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -60,6 +61,12 @@ class Settings:
     http_user_agent: str = "tripwire-news-bot/0.1"
     simulation: bool = False
     max_item_age_minutes: int = 180
+    market_enabled: bool = True
+    reaction_windows: tuple[str, ...] = ("5m", "1h", "1d")
+    impact_z: float = 2.0
+    impact_max_adjust: int = 15
+    impact_prior_events: int = 10
+    market_assets_file: Path | None = None
 
     @property
     def db_path(self) -> Path:
@@ -110,6 +117,11 @@ def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram:
     if log_format not in {"json", "text"}:
         raise ConfigError("LOG_FORMAT must be json or text")
 
+    windows = tuple(w.strip() for w in env.get("REACTION_WINDOWS", "5m,1h,1d").split(",") if w.strip())
+    if not windows or not all(re.match(r"^\d+[mhd]$", w) for w in windows):
+        raise ConfigError("REACTION_WINDOWS must be a comma-separated list like 5m,1h,1d")
+    assets_file = env.get("MARKET_ASSETS_FILE", "").strip()
+
     return Settings(
         telegram_bot_token=token,
         owner_id=owner_id,
@@ -132,4 +144,10 @@ def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram:
         http_user_agent=env.get("HTTP_USER_AGENT", "").strip() or "tripwire-news-bot/0.1",
         simulation=_bool(env.get("SIMULATION"), False),
         max_item_age_minutes=num("MAX_ITEM_AGE_MINUTES", 180, int),
+        market_enabled=_bool(env.get("MARKET_ENABLED"), True),
+        reaction_windows=windows,
+        impact_z=num("IMPACT_Z", 2.0, float),
+        impact_max_adjust=num("IMPACT_MAX_ADJUST", 15, int),
+        impact_prior_events=num("IMPACT_PRIOR_EVENTS", 10, int),
+        market_assets_file=Path(assets_file) if assets_file else None,
     )

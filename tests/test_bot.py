@@ -120,3 +120,30 @@ def test_status_and_unknown(db, rules):
     assert "Federal Reserve" in status and "лише правила" in status
     assert run(bot.handle_command("/nope")).text == texts.UNKNOWN
     assert run(bot.handle_command("hello")).text == texts.UNKNOWN
+
+
+def test_impact_report(db, rules):
+    from tripwire.market.assets import AssetCatalog
+    from tripwire.market.feedback import MarketFeedback
+    from tripwire.market.prices import ProviderRouter
+    from tripwire.market.stats import ImpactStats
+    from tripwire.market.tracker import ReactionTracker
+
+    bot, tg = controller(db, rules)
+    assert "вимкнено" in run(bot.handle_command("/impact")).text
+    tracker = ReactionTracker(db, ProviderRouter({}), ["1h"])
+    for i in range(6):
+        db.execute(
+            "INSERT INTO reactions (item_id, event_type, source_id, title, event_time, asset_id, asset_label, provider,"
+            " symbol, measure, win, due_at, status, move, sigma, z) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (f"i{i}", "tariffs_trade", "fed_press", f"Event {i}", f"2026-11-0{i + 1}T15:00:00+00:00", "SPX", "S&P 500",
+             "yahoo", "^GSPC", "pct", "1h", "2026-11-01T00:00:00+00:00", "ok", 0.9, 0.3, 3.0 if i % 2 else 0.5),
+        )
+    bot.market = MarketFeedback(AssetCatalog.load(), tracker, ImpactStats(db, windows=["1h"], ttl_seconds=0))
+    text = run(bot.handle_command("/impact")).text
+    assert "Виміряно подій: 6, з впливом: 3 (50%)" in text
+    assert "Мита й торгівля: 3/6 (50%)" in text
+    assert "Federal Reserve: 3/6" in text
+    assert "не прогноз" in text
+    recent = run(bot.handle_command("/impact recent")).text
+    assert "S&amp;P 500 1h: +0.90%, z +3.0 ⚡" in recent

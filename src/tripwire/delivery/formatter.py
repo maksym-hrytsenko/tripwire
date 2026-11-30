@@ -24,6 +24,9 @@ LABELS = {
         "original": "мовою оригіналу",
         "digest_title": "🌙 Поки діяли тихі години ({n}):",
         "score": "оцінка",
+        "history": "📈 <b>Раніше</b>: схожі події ({n}) рухали {asset} в середньому на {move} за {window}; "
+        "помітний вплив у {k} з {n}. Це статистика минулого, не прогноз.",
+        "windows": {"m": "{n} хв", "h": "{n} год", "d": "{n} дн."},
     },
     "en": {
         Severity.URGENT: "🔴 URGENT",
@@ -39,6 +42,9 @@ LABELS = {
         "original": "original language",
         "digest_title": "🌙 While quiet hours were on ({n}):",
         "score": "score",
+        "history": "📈 <b>Before</b>: similar events ({n}) moved {asset} by {move} on average within {window}; "
+        "a notable impact in {k} of {n}. Past statistics, not a forecast.",
+        "windows": {"m": "{n} min", "h": "{n} h", "d": "{n} d"},
     },
 }
 
@@ -74,6 +80,8 @@ def format_alert(alert: Alert, rules: RuleBook, *, lang: str = "uk", tz: str = "
         parts.append(f"📊 <b>{labels['impact']}</b>: " + "; ".join(impact_lines))
     if alert.profile_impact:
         parts.append(f"💼 <b>{labels['for_you']}</b>: {esc(alert.profile_impact)}")
+    if alert.history is not None:
+        parts.append(format_history(alert.history, labels))
 
     footer = f'🔗 <a href="{html.escape(alert.item.url, quote=True)}">{esc(alert.item.source_name)}</a>'
     footer += f" · 🕒 {format_time(alert.item.published_at, tz)}"
@@ -88,6 +96,17 @@ def format_alert(alert: Alert, rules: RuleBook, *, lang: str = "uk", tz: str = "
     if len(text) > MAX_MESSAGE:
         text = text[: MAX_MESSAGE - 1] + "…"
     return text
+
+
+def window_label(window: str, labels: dict) -> str:
+    return labels["windows"][window[-1]].format(n=window[:-1])
+
+
+def format_history(hint, labels: dict) -> str:
+    return labels["history"].format(
+        n=hint.events, asset=esc(hint.asset_label), move=hint.move_text(), window=window_label(hint.window, labels),
+        k=hint.impactful,
+    )
 
 
 def format_digest(entries: list[dict], *, lang: str = "uk", tz: str = "Europe/Kyiv") -> str:

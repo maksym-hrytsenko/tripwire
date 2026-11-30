@@ -1,0 +1,129 @@
+# Market assets used to measure how the market actually reacted to an event.
+# Override: copy this file, edit it and point MARKET_ASSETS_FILE at the copy.
+#
+# provider: yahoo (Yahoo Finance chart API, unofficial) | binance (public klines)
+# symbol:   the provider's symbol
+# kind:     index | stock | etf | fx | commodity | bond | crypto
+# measure:  pct (relative change, %) | diff (absolute change; for yields, in percentage points)
+# delay:    minutes the provider lags behind the exchange; the measurement waits this long
+# hours:    "24h" for markets that trade around the clock (crypto), "session" otherwise
+
+[assets.SPX]
+label = "S&P 500"
+provider = "yahoo"
+symbol = "^GSPC"
+kind = "index"
+delay = 2
+
+[assets.NDX]
+label = "Nasdaq 100"
+provider = "yahoo"
+symbol = "^NDX"
+kind = "index"
+delay = 2
+
+[assets.SX5E]
+label = "Euro Stoxx 50"
+provider = "yahoo"
+symbol = "^STOXX50E"
+kind = "index"
+delay = 15
+
+[assets.DAX]
+label = "DAX"
+provider = "yahoo"
+symbol = "^GDAXI"
+kind = "index"
+delay = 15
+
+[assets.VIX]
+label = "VIX"
+provider = "yahoo"
+symbol = "^VIX"
+kind = "index"
+delay = 2
+
+[assets.EURUSD]
+label = "EUR/USD"
+provider = "yahoo"
+symbol = "EURUSD=X"
+kind = "fx"
+delay = 1
+
+[assets.EURCZK]
+label = "EUR/CZK"
+provider = "yahoo"
+symbol = "EURCZK=X"
+kind = "fx"
+delay = 1
+
+[assets.USDCZK]
+label = "USD/CZK"
+provider = "yahoo"
+symbol = "CZK=X"
+kind = "fx"
+delay = 1
+
+[assets.GOLD]
+label = "Золото"
+provider = "yahoo"
+symbol = "GC=F"
+kind = "commodity"
+delay = 10
+
+[assets.BRENT]
+label = "Нафта Brent"
+provider = "yahoo"
+symbol = "BZ=F"
+kind = "commodity"
+delay = 10
+
+[assets.WTI]
+label = "Нафта WTI"
+provider = "yahoo"
+symbol = "CL=F"
+kind = "commodity"
+delay = 10
+
+[assets.UST10Y]
+label = "US 10Y"
+provider = "yahoo"
+symbol = "^TNX"
+kind = "bond"
+measure = "diff"
+scale = 1.0         # ^TNX quotes the yield in percent (4.25 = 4.25 %)
+delay = 2
+
+[assets.BTC]
+label = "BTC"
+provider = "binance"
+symbol = "BTCUSDT"
+kind = "crypto"
+hours = "24h"
+delay = 0
+
+[assets.ETH]
+label = "ETH"
+provider = "binance"
+symbol = "ETHUSDT"
+kind = "crypto"
+hours = "24h"
+delay = 0
+
+# Which assets to watch for each event type (rule topic). At most `max_assets` per event;
+# portfolio news additionally watch the company's own ticker.
+[watch]
+max_assets = 3
+tariffs_trade = ["SPX", "SX5E", "EURUSD"]
+central_banks = ["UST10Y", "EURUSD", "SPX"]
+key_people = ["SPX", "UST10Y", "EURUSD"]
+geopolitics = ["BRENT", "GOLD", "SPX"]
+sanctions = ["BRENT", "EURUSD", "GOLD"]
+markets = ["SPX", "NDX", "VIX"]
+corporate = ["SPX", "NDX"]
+macro_data = ["UST10Y", "EURUSD", "SPX"]
+energy_commodities = ["BRENT", "WTI", "SPX"]
+emergencies = ["SPX", "GOLD", "BRENT"]
+crypto = ["BTC", "ETH"]
+portfolio = ["SPX"]          # plus the company's own ticker
+default = ["SPX", "EURUSD"]

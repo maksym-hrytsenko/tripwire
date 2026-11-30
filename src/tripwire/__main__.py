@@ -108,6 +108,71 @@ def cmd_simulate(args: argparse.Namespace) -> int:
     return asyncio.run(_simulate(args))
 
 
+async def _simulate_market(args: argparse.Namespace) -> int:
+    from .market.assets import AssetCatalog
+    from .market.feedback import MarketFeedback
+    from .market.simulation import simulate_market
+    from .market.tracker import ReactionTracker
+    from .pipeline.pipeline import Pipeline
+    from .pipeline.rules import RuleBook
+    from .preferences import Preferences
+    from .sources.simulator import load_scenarios
+    from .storage import Database
+
+    settings = load_settings(require_telegram=False)
+    setup_logging("WARNING", "text", settings.secrets())
+    rules = RuleBook.load()
+    catalog = AssetCatalog.load(settings.market_assets_file)
+    scenarios = load_scenarios(Path(args.scenarios) if args.scenarios else None)
+    db = Database(":memory:")
+    windows = list(settings.reaction_windows)
+    sim = await simulate_market(scenarios, rules, catalog, windows=windows, repeats=args.repeats, seed=args.seed,
+                                z_threshold=settings.impact_z, db=db)
+    feedback = sim.feedback
+    stats = feedback.stats
+
+    print(f"{len(sim.events)} simulated events, windows {', '.join(windows)}, impact when |z| >= {stats.z_threshold:g}\n")
+    print(f"{'asset':<14}{'win':<5}{'move':>10}{'z':>7}  status       event")
+    for row in db.query("SELECT * FROM reactions ORDER BY event_time DESC, asset_id, win LIMIT ?", (args.rows,)):
+        move = "" if row["move"] is None else (
+            f"{row['move'] * 100:+.0f}bp" if row["measure"] == "diff" else f"{row['move']:+.2f}%")
+        z = "" if row["z"] is None else f"{row['z']:+.1f}"
+        print(f"{row['asset_label'][:13]:<14}{row['win']:<5}{move:>10}{z:>7}  {row['status']:<12} {row['title'][:60]}")
+
+    snap = stats.snapshot()
+    print(f"\nmeasured events {snap.total.measured}, impactful {snap.total.impactful} ({snap.total.rate:.0%}),"
+          f" overlapped reactions {snap.overlapped}\n")
+    for kind, group, adj in stats.adjustments_table():
+        print(f"{kind:<7}{group.key:<24}{group.impactful:>3}/{group.measured:<3} {group.rate:>5.0%}  |z| {group.mean_abs_z:4.1f}  adj {adj:+d}")
+
+    print("\nScores of the same scenarios now, with the market history applied:")
+    prefs = Preferences.from_profile_file(settings.profile_file)
+    prefs.quiet_enabled = False
+    fresh = Database(":memory:")
+    pipeline = Pipeline(fresh, rules, lambda: prefs, ai_min_rule_score=101, market=None)
+    now = datetime.now(timezone.utc)
+    raw = [type(s.item)(**{**s.item.__dict__, "published_at": now}) for s in scenarios]
+    _, before = await pipeline.process(raw)
+    # New items are tracked in a scratch database; the statistics stay those of the simulation.
+    scratch = Database(":memory:")
+    after_feedback = MarketFeedback(catalog, ReactionTracker(scratch, feedback.tracker.router, windows), stats)
+    pipeline_after = Pipeline(scratch, rules, lambda: prefs, ai_min_rule_score=101, market=after_feedback)
+    alerts, after = await pipeline_after.process(raw)
+    for b, a in zip(before, after):
+        print(f"{b.score:>4} -> {a.score:<4} {a.severity.key:<10} {a.title[:70]}")
+    hinted = [x for x in alerts if x.history is not None]
+    if hinted:
+        from .delivery.formatter import LABELS, format_history
+
+        print("\nExample line in a message:")
+        print(_strip_html(format_history(hinted[0].history, LABELS["uk"])))
+    return 0
+
+
+def cmd_simulate_market(args: argparse.Namespace) -> int:
+    return asyncio.run(_simulate_market(args))
+
+
 async def _check_sources() -> int:
     from .sources.base import SourceState, build_sources
 
@@ -161,6 +226,13 @@ def main(argv: list[str] | None = None) -> int:
     sim.add_argument("--scenarios", help="JSON file with custom scenarios")
     sim.add_argument("--strict", action="store_true", help="exit 1 if results differ from expectations")
     sim.set_defaults(func=cmd_simulate)
+
+    simm = sub.add_parser("simulate-market", help="simulate news with price reactions and show the impact statistics")
+    simm.add_argument("--scenarios", help="JSON file with custom scenarios (optional `market` shocks)")
+    simm.add_argument("--repeats", type=int, default=2, help="how many times each scenario happens in the past")
+    simm.add_argument("--seed", type=int, default=7, help="random seed of the price simulation")
+    simm.add_argument("--rows", type=int, default=30, help="how many measurements to print")
+    simm.set_defaults(func=cmd_simulate_market)
 
     check = sub.add_parser("check-sources", help="fetch every configured source once and report")
     check.set_defaults(func=cmd_check_sources)

@@ -55,6 +55,7 @@ class BotController:
         ai_model: str | None,
         ai_budget: float,
         send_test: Callable[[], Awaitable[None]] | None = None,
+        market: Any = None,
     ):
         self.telegram = telegram
         self.owner_id = owner_id
@@ -67,6 +68,7 @@ class BotController:
         self.ai_model = ai_model
         self.ai_budget = ai_budget
         self.send_test = send_test
+        self.market = market  # market.feedback.MarketFeedback or None
 
     # --- update dispatch ---------------------------------------------------
 
@@ -351,6 +353,55 @@ class BotController:
                 age = f" · {secs} с тому"
             lines.append(f"{mark} {esc(info.name)}{age}")
         return Reply("\n".join(lines))
+
+    def cmd_impact(self, args: str) -> Reply:
+        if self.market is None:
+            return Reply(texts.IMPACT_OFF)
+        stats = self.market.stats
+        if args.strip().lower() == "recent":
+            return self._impact_recent()
+        snap = stats.snapshot()
+        total = snap.total
+        lines = [
+            "<b>📊 Реальний вплив новин на ринок</b>",
+            f"Вплив = рух ≥ {stats.z_threshold:g} типових коливань для цієї години доби "
+            f"у вікнах {', '.join(stats.primary_windows)}.",
+            f"Виміряно подій: {total.measured}, з впливом: {total.impactful}"
+            + (f" ({total.rate:.0%})" if total.measured else ""),
+            f"Очікують вимірювання: {snap.pending} · перекриті іншими подіями: {snap.overlapped}",
+        ]
+        if total.measured < 5:
+            lines.append("\nДаних ще замало: пороги працюють за правилами, статистика додаватиметься поступово.")
+        rows = stats.adjustments_table()
+        for kind, title in (("type", "Типи подій"), ("source", "Джерела")):
+            group = [(g, adj) for k, g, adj in rows if k == kind]
+            if not group:
+                continue
+            lines.append(f"\n<b>{title}</b> (вплив / виміряно, середній |z|, поправка до оцінки)")
+            for g, adj in group[:15]:
+                name = self.rules.label(g.key, "uk") if kind == "type" else self._source_name(g.key)
+                lines.append(f"{esc(name)}: {g.impactful}/{g.measured} ({g.rate:.0%}), |z| {g.mean_abs_z:.1f}, {adj:+d}")
+        lines.append("\n" + texts.IMPACT_FOOTER)
+        return Reply("\n".join(lines))
+
+    def _impact_recent(self) -> Reply:
+        rows = self.market.tracker.recent(15)
+        if not rows:
+            return Reply("Вимірювань ще не було.")
+        lines = ["<b>Останні вимірювання</b>"]
+        thr = self.market.stats.z_threshold
+        for r in rows:
+            if r["status"] == "ok":
+                move = f"{r['move'] * 100:+.0f} б.п." if r["measure"] == "diff" else f"{r['move']:+.2f}%"
+                mark = "⚡" if abs(r["z"]) >= thr else "·"
+                detail = f"{move}, z {r['z']:+.1f} {mark}"
+            else:
+                detail = texts.REACTION_STATUS.get(r["status"], r["status"])
+            lines.append(f"{esc(r['asset_label'])} {r['win']}: {detail} — {esc(r['title'][:70])}")
+        return Reply("\n".join(lines))
+
+    def _source_name(self, source_id: str) -> str:
+        return next((s.name for s in self.sources if s.id == source_id), source_id)
 
     async def cmd_test(self, args: str) -> Reply | None:
         if self.send_test is None:

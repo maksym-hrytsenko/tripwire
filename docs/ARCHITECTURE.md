@@ -16,16 +16,34 @@
                             │
                  pipeline/rules.py       теми й рівні, модифікатори, вага джерела, профіль, підтвердження
                             │ RuleResult (0–100)
+                 market/stats.py         поправка ±15 за історичним реальним впливом типу події й джерела
                  pipeline/ai.py          лише якщо оцінка ≥ AI_MIN_RULE_SCORE: важливість, переказ, вплив
                             │ AiResult (кеш, денний бюджет)
                  pipeline/pipeline.py    підсумкова оцінка, рівень, фільтр тем → Alert
+                            │  └──→ market/tracker.py  «важливо» і вище: виміри реакції ринку 5 хв / 1 год / 1 день
                             │
                  delivery/notifier.py    звук/тихо, тихі години, пауза, ліміт 1 повідомлення/с
                  delivery/formatter.py   HTML-повідомлення uk/en
                  delivery/telegram.py    Bot API (sendMessage, getUpdates)
 ```
 
-Паралельно працюють: цикл `getUpdates` (команди бота, `bot/handlers.py`), обслуговування (зведення після тихих годин, очищення бази) і HTTP-сервер `/health` та `/metrics` (`monitoring/health.py`).
+Паралельно працюють: цикл `getUpdates` (команди бота, `bot/handlers.py`), обслуговування (зведення після тихих годин, очищення бази), цикл ринкових вимірів (`market_loop`, щохвилини) і HTTP-сервер `/health` та `/metrics` (`monitoring/health.py`).
+
+## Зворотний зв'язок з ринком
+
+```
+Alert / «важливо» ──→ market/tracker.py   рядки reactions (pending, due_at = подія + вікно + затримка)
+                            │  щохвилини
+                 market/prices.py         Yahoo (індекси, FX, сировина, акції), Binance (крипта), симулятор
+                            │ Bar[]
+                 market/reaction.py       рух за вікно, σ того самого часу доби (медіана), z, «закрито»
+                            │
+                 market/stats.py          частка подій з |z| ≥ 2 за типами й джерелами → поправка, підказка
+                            │
+          pipeline (поправка) · formatter (📈 «Раніше…») · /impact
+```
+
+Деталі, формули й провайдери: [MARKET_DATA.md](MARKET_DATA.md).
 
 ## Модулі
 
@@ -36,12 +54,13 @@
 | `models.py` | `RawItem`, `NewsItem`, `RuleResult`, `AiResult`, `Alert`, `Severity` |
 | `sources/` | реєстр типів джерел і їх реалізації |
 | `pipeline/` | нормалізація, дедуплікація, правила, ШІ, оркестрація |
+| `market/` | ринкові дані (`prices`), каталог активів (`assets`, `data/assets.toml`), вимір реакції (`reaction`), планувальник вимірів (`tracker`), статистика впливу (`stats`), фасад для конвеєра (`feedback`), офлайн-симуляція (`simulation`) |
 | `delivery/` | форматування, політика доставки, клієнт Telegram |
 | `bot/` | команди, кнопки, тексти (українською) |
 | `storage/` | SQLite: новини, кластери подій, налаштування, стан джерел, кеш і витрати ШІ, відкладені сповіщення |
 | `monitoring/` | JSON-логи з маскуванням секретів, метрики, health-сервер |
 | `app.py` | збирає все докупи й керує задачами |
-| `__main__.py` | CLI: `run`, `simulate`, `check-sources`, `healthcheck` |
+| `__main__.py` | CLI: `run`, `simulate`, `simulate-market`, `check-sources`, `healthcheck` |
 
 ## Оцінка важливості
 
@@ -57,6 +76,7 @@
 + вага джерела: (weight − 1) × 40   (ФРС 1.4 → +16)
 + збіги з профілем: +12 за кожен актив/ключове слово/регіон (до 24)
 + підтвердження іншими джерелами: +8 за кожне (до 16)
++ історичний реальний вплив типу події й джерела: −15…+15 (0, поки даних мало; MARKET_DATA.md)
 ```
 
 Теми: `tariffs_trade`, `central_banks`, `key_people`, `geopolitics`, `sanctions`, `markets`, `corporate`, `macro_data`, `energy_commodities`, `emergencies`, `crypto`.
@@ -97,7 +117,7 @@
 
 ## Зберігання
 
-`data/tripwire.db` (SQLite, WAL). Новини зберігаються 14 днів (лише заголовок, URL, токени, оцінка). Налаштування з бота лежать у таблиці `kv` і мають пріоритет над `profile.toml` (`/reset` повертає значення з файлу).
+`data/tripwire.db` (SQLite, WAL). Новини зберігаються 14 днів (лише заголовок, URL, токени, оцінка). Виміри реакції ринку (`reactions`) не видаляються: це історія для статистики. Налаштування з бота лежать у таблиці `kv` і мають пріоритет над `profile.toml` (`/reset` повертає значення з файлу).
 
 ## Моніторинг
 

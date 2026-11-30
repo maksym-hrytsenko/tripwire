@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
@@ -19,6 +19,7 @@ from .base import FetchResult, SourceInfo, SourceState
 class Scenario:
     item: RawItem
     expect: str  # expected minimum outcome: ignore | info | important | urgent | duplicate
+    market: dict[str, float] = field(default_factory=dict)  # simulated price shock, % per asset id
 
 
 def load_scenarios(path: Path | None = None) -> list[Scenario]:
@@ -43,6 +44,7 @@ def load_scenarios(path: Path | None = None) -> list[Scenario]:
                     weight=float(row.get("weight", 1.0)),
                 ),
                 expect=row.get("expect", "info"),
+                market={k: float(v) for k, v in row.get("market", {}).items()},
             )
         )
     return scenarios

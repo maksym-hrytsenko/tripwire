@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import IntEnum
+from typing import Any
 
 
 class Severity(IntEnum):
@@ -144,3 +145,5 @@ class Alert:
     extra_sources: int = 0
     ai_used: bool = False
     original_language: bool = True  # True when headline/summary are the source's own text
+    event_type: str = ""  # primary rule topic (or "portfolio:<kind>"), used by the market feedback loop
+    history: Any = None  # market.stats.HistoryHint: how similar events moved markets before
