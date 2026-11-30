@@ -1,0 +1,7 @@
+Action,Time,ISIN,Ticker,Name,Notes,ID,No. of shares,Price / share,Currency (Price / share),Exchange rate,Result,Currency (Result),Total,Currency (Total),Withholding tax,Currency (Withholding tax),Currency conversion fee,Currency (Currency conversion fee)
+Deposit,2022-12-30 10:00:00,,,,,DEP1,,,,,,,1000.00,EUR,,,,
+Market buy,2023-01-10 15:30:01,IE00TEST0001,VUAA,Test S&P 500 (Acc),,T1,1.5000000000,70.00,EUR,1.00,,,105.00,EUR,,,,
+Market buy,2024-06-03 15:30:01.123,US00TEST0002,NVDA,Test Chips,,T2,0.8000000000,110.00,USD,1.0850,,,81.32,EUR,,,0.12,EUR
+Market sell,2026-02-02 15:31:00,IE00TEST0001,VUAA,Test S&P 500 (Acc),,T3,0.5000000000,100.00,EUR,1.00,15.00,EUR,50.00,EUR,,,,
+Dividend (Dividend),2026-03-14 09:00:00,US00TEST0002,NVDA,Test Chips,,T4,0.8000000000,0.01,USD,1.08,,,0.01,EUR,0.0012,USD,,
+Interest on cash,2026-03-31 23:00:00,,,,,T5,,,,,,,0.50,EUR,,,,

@@ -93,6 +93,15 @@ class TelegramClient:
             payload["offset"] = offset
         return await self.call("getUpdates", payload, timeout=timeout + 10)
 
+    async def download_file(self, file_id: str, max_bytes: int = 5_000_000) -> bytes:
+        """A file the owner sent to the bot (CSV statement). Bot API serves files up to 20 MB."""
+        info = await self.call("getFile", {"file_id": file_id})
+        if int(info.get("file_size") or 0) > max_bytes:
+            raise TelegramError("getFile", f"file larger than {max_bytes // 1_000_000} MB")
+        response = await self._http.get(self._url.replace("/bot", "/file/bot", 1) + info["file_path"], timeout=60)
+        response.raise_for_status()
+        return response.content
+
     async def get_me(self) -> dict:
         return await self.call("getMe")
 

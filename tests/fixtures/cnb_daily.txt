@@ -1,0 +1,5 @@
+02.02.2026 #22
+země|měna|množství|kód|kurz
+EMU|euro|1|EUR|24,300
+Japonsko|jen|100|JPY|15,520
+USA|dolar|1|USD|20,950

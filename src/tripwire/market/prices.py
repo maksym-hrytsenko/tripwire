@@ -54,6 +54,26 @@ class YahooChartProvider:
         return parse_yahoo(response.json())
 
 
+def parse_yahoo_quote(payload: dict) -> tuple[float, str]:
+    """Last price and its currency from a chart response; London pence (GBp) become pounds."""
+    results = (payload.get("chart") or {}).get("result") or []
+    if not results:
+        raise PriceError("no quote")
+    meta = results[0].get("meta") or {}
+    price, currency = meta.get("regularMarketPrice"), meta.get("currency") or ""
+    if price is None:
+        raise PriceError("no quote")
+    if currency in ("GBp", "GBX"):
+        return float(price) / 100, "GBP"
+    return float(price), currency.upper()
+
+
+async def yahoo_quote(client: httpx.AsyncClient, symbol: str) -> tuple[float, str]:
+    response = await client.get(YahooChartProvider.URL.format(symbol=symbol), params={"interval": "1d", "range": "5d"})
+    response.raise_for_status()
+    return parse_yahoo_quote(response.json())
+
+
 def parse_yahoo(payload: dict) -> list[Bar]:
     chart = payload.get("chart") or {}
     if chart.get("error"):

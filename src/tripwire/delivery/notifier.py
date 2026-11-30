@@ -62,6 +62,12 @@ class Notifier:
             self.metrics.inc("messages_sent")
             self.metrics.touch("last_message")
 
+    async def send_text(self, text: str, *, silent: bool = True) -> None:
+        """Service messages (tax reminders): paused means paused, quiet hours hold nothing here."""
+        if self.prefs().paused:
+            return
+        await self._send(text, silent=silent)
+
     def _defer(self, alert: Alert) -> None:
         self.db.defer(
             {

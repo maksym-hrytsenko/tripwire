@@ -72,6 +72,10 @@ class Settings:
     portfolio_interval: int = 300
     portfolio_constituent_feeds: int = 5
     portfolio_yahoo_rss: bool = True
+    tax_rate: int = 15
+    tax_fx_method: str = "daily"
+    tax_value_test_includes_exempt: bool = True
+    tax_reminder_hour: int = 9
 
     @property
     def db_path(self) -> Path:
@@ -132,6 +136,13 @@ def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram:
         raise ConfigError("REACTION_WINDOWS must be a comma-separated list like 5m,1h,1d")
     assets_file = env.get("MARKET_ASSETS_FILE", "").strip()
 
+    tax_rate = num("TAX_RATE", 15, int)
+    if tax_rate not in (15, 23):
+        raise ConfigError("TAX_RATE must be 15 or 23")
+    fx_method = env.get("TAX_FX_METHOD", "daily").strip() or "daily"
+    if fx_method not in ("daily", "uniform"):
+        raise ConfigError("TAX_FX_METHOD must be daily or uniform")
+
     return Settings(
         telegram_bot_token=token,
         owner_id=owner_id,
@@ -165,4 +176,8 @@ def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram:
         portfolio_interval=max(60, num("PORTFOLIO_INTERVAL", 300, int)),
         portfolio_constituent_feeds=num("PORTFOLIO_CONSTITUENT_FEEDS", 5, int),
         portfolio_yahoo_rss=_bool(env.get("PORTFOLIO_YAHOO_RSS"), True),
+        tax_rate=tax_rate,
+        tax_fx_method=fx_method,
+        tax_value_test_includes_exempt=_bool(env.get("TAX_VALUE_TEST_INCLUDES_EXEMPT"), True),
+        tax_reminder_hour=min(23, max(0, num("TAX_REMINDER_HOUR", 9, int))),
     )

@@ -60,6 +60,20 @@ notifier: тихі години портфеля · formatter: 💼 частка
 
 Деталі: [PORTFOLIO.md](PORTFOLIO.md).
 
+## Податки (Чехія)
+
+```
+CSV брокера (файл у боті, tripwire tax import) → tax/importers.py   Trading 212 · IBKR · загальний формат
+/buy, /sell ─────────────────────────────────→ tax/service.py      лоти, продажі, дивіденди в PrivateStore
+                                                     │
+tax/fx.py        курси ЧНБ дня (кеш у kv) або єдиний курс року
+tax/czech.py     часовий тест на лот, FIFO-replay, ліміт 100 000 Kč, сальдування, план продажу, річний звіт
+bot/tax_commands.py   /lots · /whatif · /taxreport · /tax · /taxhelp · імпорт документа
+app.tax_loop     щодня: 30 / 7 днів до 3 років, день звільнення, «очікування вигідніше» (ціна з Yahoo)
+```
+
+Правила, джерела й обмеження: [TAX_CZ.md](TAX_CZ.md).
+
 ## Модулі
 
 | Шлях | Відповідальність |
@@ -75,9 +89,10 @@ notifier: тихі години портфеля · formatter: 💼 частка
 | `storage/` | SQLite: новини, кластери подій, налаштування, стан джерел, кеш і витрати ШІ, відкладені сповіщення |
 | `private/` | зашифроване сховище особистих даних (`data/private.enc`) |
 | `portfolio/` | моделі позицій і складових ETF, сервіс (сховище, CIK, оновлення ETF), склад ETF з CSV, типи подій компаній, зіставлення новин з портфелем |
+| `tax/` | лоти, продажі й дивіденди (`models`), чеські правила (`czech`), курси ЧНБ (`fx`), імпорт CSV брокерів (`importers`), сервіс з нагадуваннями (`service`) |
 | `monitoring/` | JSON-логи з маскуванням секретів, метрики, health-сервер |
 | `app.py` | збирає все докупи й керує задачами |
-| `__main__.py` | CLI: `run`, `simulate`, `simulate-market`, `keygen`, `check-sources`, `healthcheck` |
+| `__main__.py` | CLI: `run`, `simulate`, `simulate-market`, `tax`, `keygen`, `check-sources`, `healthcheck` |
 
 ## Оцінка важливості
 

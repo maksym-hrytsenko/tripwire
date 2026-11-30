@@ -96,6 +96,7 @@ ssh root@<server> 'chown bot:bot /home/bot/tripwire/.env && chmod 600 /home/bot/
 | `SIMULATION` | ні | `false` | симульовані новини замість реальних джерел |
 | `PRIVATE_DATA_KEY` | ні | – | ключ шифрування портфеля й лотів (`tripwire keygen`); без нього ці модулі вимкнені |
 | `PORTFOLIO_FILE` / `PORTFOLIO_INTERVAL` / `PORTFOLIO_CONSTITUENT_FEEDS` / `PORTFOLIO_YAHOO_RSS` | ні | `config/portfolio.toml` / `300` / `5` / `true` | портфель ([PORTFOLIO.md](PORTFOLIO.md)) |
+| `TAX_RATE` / `TAX_FX_METHOD` / `TAX_VALUE_TEST_INCLUDES_EXEMPT` / `TAX_REMINDER_HOUR` | ні | `15` / `daily` / `true` / `9` | податковий модуль ([TAX_CZ.md](TAX_CZ.md)) |
 | `MARKET_ENABLED` | ні | `true` | вимір реакції ринку після новин ([MARKET_DATA.md](MARKET_DATA.md)) |
 | `REACTION_WINDOWS` | ні | `5m,1h,1d` | вікна виміру |
 | `IMPACT_Z` / `IMPACT_MAX_ADJUST` / `IMPACT_PRIOR_EVENTS` | ні | `2.0` / `15` / `10` | поріг впливу, максимальна поправка, «вага» правил на старті |

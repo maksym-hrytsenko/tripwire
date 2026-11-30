@@ -9,33 +9,38 @@ import os
 import random
 import signal
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 
 from .bot.handlers import BotController, sample_alerts
+from .bot.tax_commands import format_reminders
 from .bot.texts import COMMANDS
 from .config import Settings
 from .delivery.notifier import Notifier
 from .delivery.telegram import TelegramClient, TelegramError
-from .monitoring.health import HealthServer
 from .market.assets import AssetCatalog
 from .market.feedback import MarketFeedback
-from .market.prices import BinanceProvider, ProviderRouter, SimulatedPrices, YahooChartProvider
+from .market.prices import BinanceProvider, ProviderRouter, SimulatedPrices, YahooChartProvider, yahoo_quote
 from .market.stats import ImpactStats
 from .market.tracker import ReactionTracker
+from .monitoring.health import HealthServer
 from .monitoring.metrics import Metrics
-from .portfolio.matcher import PortfolioMatcher
-from .portfolio.service import PortfolioService
-from .private import PrivateStore
-from .sources.portfolio import CikDirectory, PortfolioSource
 from .pipeline.ai import AiAssessor
 from .pipeline.pipeline import Pipeline
 from .pipeline.rules import RuleBook
+from .portfolio.matcher import PortfolioMatcher
+from .portfolio.service import PortfolioService
+from .private import PrivateStore
 from .sources.base import Source, SourceInfo, SourceState, build_sources
+from .sources.portfolio import CikDirectory, PortfolioSource
 from .sources.simulator import SimulatorSource, load_scenarios
 from .storage import Database, PreferencesStore
+from .tax.fx import CnbRates
+from .tax.service import TaxService, reminder_key
 
 log = logging.getLogger(__name__)
 
@@ -71,8 +76,13 @@ class App:
         for warning in warnings:
             log.warning(warning)
 
-        self.private, self.portfolio = self._build_private(), None
+        self.private, self.portfolio, self.tax = self._build_private(), None, None
         if self.private is not None:
+            self.tax = TaxService(
+                self.private, CnbRates(self.db, method=settings.tax_fx_method),
+                rate=Decimal(settings.tax_rate) / 100,
+                include_exempt_in_value_test=settings.tax_value_test_includes_exempt,
+            )
             self.portfolio = PortfolioService(self.private)
             self.portfolio.seed_from_file(self._portfolio_file())
             if not settings.simulation:  # simulated news already carry portfolio scenarios
@@ -126,6 +136,8 @@ class App:
             market=self.market,
             portfolio=self.portfolio,
             http=self.http,
+            tax=self.tax,
+            quote=None if settings.simulation else self._quote,
         )
         self.health = HealthServer(settings.health_host, settings.health_port, self.health_status, self.metrics.render)
         self._stop = asyncio.Event()
@@ -289,6 +301,44 @@ class App:
                 log.exception("portfolio refresh failed")
             await self._sleep(6 * 3600)
 
+    async def _quote(self, symbol: str) -> tuple[float, str]:
+        client = getattr(self, "market_http", None) or self.http
+        return await yahoo_quote(client, symbol)
+
+    async def tax_loop(self) -> None:
+        """Once a day after TAX_REMINDER_HOUR: lots passing the 3-year test soon, today, or worth waiting for."""
+        assert self.tax is not None
+        tz = ZoneInfo(self.settings.timezone)
+        while not self._stop.is_set():
+            try:
+                now = datetime.now(tz)
+                if now.hour >= self.settings.tax_reminder_hour and self.db.get_json("tax:reminded") != now.date().isoformat():
+                    await self.send_tax_reminders(now.date())
+                    self.db.set_json("tax:reminded", now.date().isoformat())
+            except Exception:
+                log.exception("tax reminders failed")
+            await self._sleep(600)
+
+    async def send_tax_reminders(self, today) -> int:
+        assert self.tax is not None
+        await self.tax.prefetch_fx(self.http, {today})
+        prices: dict[str, tuple[Decimal, str]] = {}
+        upcoming = self.tax.next_exemptions(today, limit=50)
+        for ticker in sorted({u.lot.ticker for u in upcoming if u.days_left <= 90}):
+            holding = self.portfolio.portfolio().get(ticker) if self.portfolio else None
+            try:
+                price, currency = await self._quote(holding.symbol if holding else ticker)
+                prices[ticker] = (Decimal(str(price)), currency)
+            except Exception:
+                continue
+        if prices:
+            await self.tax.prefetch_fx(self.http, {today})
+        due = self.tax.due_reminders(today, prices)
+        for text in format_reminders(due):
+            await self.notifier.send_text(text, silent=not text.startswith("✅"))
+        self.tax.mark_sent([reminder_key(kind, up) for kind, up in due])
+        return len(due)
+
     async def _sleep(self, seconds: float) -> None:
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._stop.wait(), timeout=seconds)
@@ -323,6 +373,8 @@ class App:
             tasks.append(asyncio.create_task(self.market_loop(), name="market"))
         if self.portfolio is not None and not self.settings.simulation:
             tasks.append(asyncio.create_task(self.portfolio_loop(), name="portfolio"))
+        if self.tax is not None and not self.settings.simulation:
+            tasks.append(asyncio.create_task(self.tax_loop(), name="tax"))
         await self._stop.wait()
         log.info("shutting down")
         for task in tasks:

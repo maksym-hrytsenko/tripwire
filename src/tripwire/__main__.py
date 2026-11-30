@@ -210,6 +210,74 @@ def cmd_check_sources(args: argparse.Namespace) -> int:
     return asyncio.run(_check_sources())
 
 
+async def _tax(args: argparse.Namespace) -> int:
+    from datetime import date, timedelta
+    from decimal import Decimal
+
+    from .bot.tax_commands import format_plan, format_reminders, format_report, q
+    from .private import PrivateStore
+    from .storage import Database
+    from .tax import czech
+    from .tax.fx import CnbRates
+    from .tax.models import Lot
+    from .tax.service import TaxService
+
+    settings = load_settings(require_telegram=False)
+    setup_logging("WARNING", "text", settings.secrets())
+    today = date.fromisoformat(args.today) if args.today else date.today()
+    rate = Decimal(settings.tax_rate) / 100
+    if args.action == "demo":
+        # Offline: a pie bought monthly since 2022 with fictional prices and fixed CNB rates.
+        db = Database(":memory:")
+        fx = CnbRates(db)
+        service = TaxService(PrivateStore.ephemeral(), fx, rate=rate)
+        day = date(2022, 1, 15)
+        while day <= today:
+            months = (day.year - 2022) * 12 + day.month - 1
+            db.set_json(f"fx:cnb:{day.isoformat()}", {"EUR": "24.5", "USD": "22.0"})
+            service.add_lot(Lot(id=f"v{months:02d}", ticker="VUAA", acquired=day, quantity=Decimal("0.5"),
+                                price=Decimal(70 + months), currency="EUR", broker="demo"))
+            day = (day.replace(day=1) + timedelta(days=32)).replace(day=15)
+        db.set_json(f"fx:cnb:{today.isoformat()}", {"EUR": "24.5", "USD": "22.0"})
+    else:
+        if not settings.private_data_key:
+            print("PRIVATE_DATA_KEY is not set (tripwire keygen)", file=sys.stderr)
+            return 2
+        db = Database(settings.db_path)
+        fx = CnbRates(db, method=settings.tax_fx_method)
+        service = TaxService(PrivateStore(settings.private_path, settings.private_data_key), fx, rate=rate,
+                             include_exempt_in_value_test=settings.tax_value_test_includes_exempt)
+        if args.action == "import":
+            summary = service.import_text(Path(args.file).read_text(encoding="utf-8-sig"))
+            print(f"{summary.broker}: lots +{summary.lots_added}, sales +{summary.sales_added}, "
+                  f"dividends +{summary.dividends_added}, duplicates {summary.duplicates}, skipped {summary.skipped}")
+            for error in summary.errors:
+                print("error:", error)
+        async with httpx.AsyncClient(timeout=20) as client:
+            await service.prefetch_fx(client, {today})
+
+    open_lots = service.open_lots()
+    for ticker, lots in sorted(open_lots.items()):
+        held = sum((o.remaining for o in lots), Decimal(0))
+        print(f"{ticker}: {q(held)} held, {q(czech.tax_free_quantity(lots, today))} tax-free on {today}, {len(lots)} lots")
+    if args.ticker:
+        ticker = args.ticker.upper()
+        held = sum((o.remaining for o in open_lots.get(ticker, [])), Decimal(0))
+        qty = Decimal(args.quantity) if args.quantity else held
+        price = Decimal(args.price) if args.price else Decimal(150)
+        plan = service.plan(ticker, qty, today, price, args.currency)
+        print("\n" + _strip_html(format_plan(plan, price, args.currency, rate)))
+    print("\n" + _strip_html(format_report(service.report(args.year or today.year))))
+    reminders = service.due_reminders(today, {t: (Decimal(150), "EUR") for t in open_lots} if args.action == "demo" else None)
+    for text in format_reminders(reminders):
+        print(_strip_html(text))
+    return 0
+
+
+def cmd_tax(args: argparse.Namespace) -> int:
+    return asyncio.run(_tax(args))
+
+
 def cmd_keygen(args: argparse.Namespace) -> int:
     from .private import generate_key
 
@@ -253,6 +321,17 @@ def main(argv: list[str] | None = None) -> int:
 
     check = sub.add_parser("check-sources", help="fetch every configured source once and report")
     check.set_defaults(func=cmd_check_sources)
+
+    tax = sub.add_parser("tax", help="Czech tax lots: demo (offline), show, import a broker CSV")
+    tax.add_argument("action", choices=["demo", "show", "import"])
+    tax.add_argument("file", nargs="?", help="CSV for import")
+    tax.add_argument("--ticker", help="plan a sale of this ticker")
+    tax.add_argument("--quantity", help="units to sell (default: all)")
+    tax.add_argument("--price", help="sale price per unit (default 150)")
+    tax.add_argument("--currency", default="EUR")
+    tax.add_argument("--year", type=int, help="year of the report (default: this year)")
+    tax.add_argument("--today", help="pretend today is YYYY-MM-DD")
+    tax.set_defaults(func=cmd_tax)
 
     keygen = sub.add_parser("keygen", help="print a new PRIVATE_DATA_KEY for the encrypted portfolio and tax data")
     keygen.set_defaults(func=cmd_keygen)

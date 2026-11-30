@@ -17,6 +17,7 @@ from ..sources.base import SourceInfo
 from ..storage import Database, PreferencesStore
 from . import texts
 from .portfolio_commands import PortfolioCommands
+from .tax_commands import TaxCommands
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ class Reply:
         }
 
 
-class BotController(PortfolioCommands):
+class BotController(PortfolioCommands, TaxCommands):
     def __init__(
         self,
         *,
@@ -59,6 +60,8 @@ class BotController(PortfolioCommands):
         market: Any = None,
         portfolio: Any = None,
         http: Any = None,
+        tax: Any = None,
+        quote: Callable[[str], Awaitable[tuple[float, str]]] | None = None,
     ):
         self.telegram = telegram
         self.owner_id = owner_id
@@ -74,6 +77,8 @@ class BotController(PortfolioCommands):
         self.market = market  # market.feedback.MarketFeedback or None
         self.portfolio = portfolio  # portfolio.service.PortfolioService or None (no PRIVATE_DATA_KEY)
         self.http = http
+        self.tax = tax  # tax.service.TaxService or None
+        self.quote = quote  # latest price lookup for /whatif
 
     # --- update dispatch ---------------------------------------------------
 
@@ -93,7 +98,15 @@ class BotController(PortfolioCommands):
         if "callback_query" in update:
             await self._handle_callback(update["callback_query"])
             return
-        text = (update["message"].get("text") or "").strip()
+        message = update["message"]
+        if message.get("document"):
+            try:
+                reply = await self.handle_document(message)
+            except ValueError as exc:
+                reply = Reply(texts.BAD_INPUT.format(error=esc(str(exc))))
+            await self.telegram.send_message(self.owner_id, reply.text)
+            return
+        text = (message.get("text") or "").strip()
         if not text:
             return
         reply = await self.handle_command(text)
