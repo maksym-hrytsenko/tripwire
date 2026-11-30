@@ -74,6 +74,20 @@ app.tax_loop     щодня: 30 / 7 днів до 3 років, день зві�
 
 Правила, джерела й обмеження: [TAX_CZ.md](TAX_CZ.md).
 
+## Імпорт брокера й нагадування
+
+```
+файл у чаті ─→ broker/formats.py      PDF виписка Trading 212 (broker/trading212_pdf.py, pypdf) · CSV (tax/importers.py)
+                     │ ImportBatch    угоди → лоти й продажі, поділи, дивіденди, грошові операції, позиції брокера
+               broker/importer.py     stage: дублікати (ID брокера; тикер+день+кількість), прогалини, звірка з позиціями
+                     │                → підсумок з кнопками; оригінал файлу → DATA_DIR/files/*.enc
+               «✅ Записати» ─→ commit: PrivateStore (lots, sales, splits, dividends, cash, coverage), частки портфеля
+app.report_reminder_loop → broker/reminders.py   6-го, 10-го, далі щотижня (≤ 3), поки цього місяця не було імпорту
+portfolio/positions.py   кількість і середня ціна (метод брокера) з лотів, продажів і поділів
+```
+
+Деталі: [BROKER_IMPORT.md](BROKER_IMPORT.md).
+
 ## Модулі
 
 | Шлях | Відповідальність |
@@ -89,10 +103,11 @@ app.tax_loop     щодня: 30 / 7 днів до 3 років, день зві�
 | `storage/` | SQLite: новини, кластери подій, налаштування, стан джерел, кеш і витрати ШІ, відкладені сповіщення |
 | `private/` | зашифроване сховище особистих даних (`data/private.enc`) |
 | `portfolio/` | моделі позицій і складових ETF, сервіс (сховище, CIK, оновлення ETF), склад ETF з CSV, типи подій компаній, зіставлення новин з портфелем |
+| `broker/` | читання звітів брокера (`trading212_pdf`, `formats`), нормалізований пакет (`models`), імпорт з підтвердженням і зашифрованими копіями файлів (`importer`), щомісячні нагадування (`reminders`) |
 | `tax/` | лоти, продажі й дивіденди (`models`), чеські правила (`czech`), курси ЧНБ (`fx`), імпорт CSV брокерів (`importers`), сервіс з нагадуваннями (`service`) |
 | `monitoring/` | JSON-логи з маскуванням секретів, метрики, health-сервер |
 | `app.py` | збирає все докупи й керує задачами |
-| `__main__.py` | CLI: `run`, `simulate`, `simulate-market`, `tax`, `keygen`, `check-sources`, `healthcheck` |
+| `__main__.py` | CLI: `run`, `simulate`, `simulate-market`, `tax`, `broker`, `keygen`, `check-sources`, `healthcheck` |
 
 ## Оцінка важливості
 

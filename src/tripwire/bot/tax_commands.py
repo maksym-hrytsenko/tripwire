@@ -7,7 +7,6 @@ import logging
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any
 from zoneinfo import ZoneInfo
 
 from ..tax import czech
@@ -218,41 +217,6 @@ class TaxCommands:
 
         self._need_tax()
         return Reply(texts.IMPORT_HELP)
-
-    async def handle_document(self, message: dict[str, Any]):
-        from .handlers import Reply
-
-        if self.tax is None:
-            return Reply(texts.PRIVATE_OFF)
-        document = message.get("document") or {}
-        name = (document.get("file_name") or "").lower()
-        if not name.endswith((".csv", ".txt")):
-            return Reply(texts.IMPORT_ONLY_CSV)
-        content = await self.telegram.download_file(document["file_id"])
-        try:
-            text = content.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            text = content.decode("cp1250")
-        known = {h.ticker for h in self.portfolio.portfolio().holdings} if self.portfolio else set()
-        summary = self.tax.import_text(text, known)
-        if self.portfolio is not None:
-            for ticker in summary.new_tickers:
-                self.portfolio.add(_new_holding(ticker))
-        await self._fx_ready()
-        lines = [
-            f"📥 <b>Імпорт {esc(summary.broker)}</b>",
-            f"Нових лотів (покупок): {summary.lots_added}, продажів: {summary.sales_added}, "
-            f"дивідендів: {summary.dividends_added}; уже були: {summary.duplicates}",
-        ]
-        if summary.new_tickers:
-            lines.append(f"Додано в портфель (без частки): {esc(', '.join(summary.new_tickers))}. "
-                         "Частки: /portfolio weight TICKER 12")
-        if summary.skipped:
-            lines.append("Пропущено: " + esc(", ".join(f"{k} × {v}" for k, v in summary.skipped.items())))
-        if summary.errors:
-            lines.append("⚠️ Помилки: " + esc("; ".join(summary.errors[:5])))
-        lines.append("Далі: /lots · /whatif TICKER КІЛЬКІСТЬ · /taxreport")
-        return Reply("\n".join(lines))
 
 
 def _new_holding(ticker: str):

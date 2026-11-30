@@ -69,6 +69,15 @@ class PrivateStore:
         os.replace(tmp, self.path)
         os.chmod(self.path, 0o600)
 
+    def encrypt(self, data: bytes) -> bytes:
+        return self._fernet.encrypt(data)
+
+    def decrypt(self, token: bytes) -> bytes:
+        try:
+            return self._fernet.decrypt(token)
+        except InvalidToken as exc:
+            raise PrivateStoreError("cannot decrypt: wrong PRIVATE_DATA_KEY or damaged file") from exc
+
     def get(self, section: str, default: Any = None) -> Any:
         with self._lock:
             value = self._load().get(section, default)

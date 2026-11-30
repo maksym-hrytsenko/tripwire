@@ -25,7 +25,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable
 
-from .models import Dividend, Lot, Sale
+from .models import Dividend, Lot, Sale, Split
 
 TIME_TEST_YEARS = 3
 VALUE_TEST_LIMIT = Decimal(100_000)
@@ -80,7 +80,13 @@ def to_czk(amount: Decimal, currency: str, day: date, fx: FxRate, fixed: Decimal
 @dataclass
 class OpenLot:
     lot: Lot
-    remaining: Decimal
+    remaining: Decimal  # in today's units (after splits)
+    scale: Decimal = Decimal(1)  # units now per unit bought (splits since the purchase)
+
+    @property
+    def unit_cost(self) -> Decimal:
+        """Cost of one current unit in the lot currency."""
+        return self.lot.cost / (self.lot.quantity * self.scale)
 
     def exempt_on(self, day: date) -> bool:
         return passes_time_test(self.lot.acquired, day)
@@ -111,13 +117,27 @@ class SaleResult:
         return sum((a.proceeds_czk for a in self.allocations), Decimal(0))
 
 
-def replay(lots: list[Lot], sales: list[Sale], fx: FxRate) -> tuple[list[SaleResult], dict[str, list[OpenLot]]]:
-    """Apply sales in date order (FIFO, or the lots a sale names) and return what is still held."""
+def replay(lots: list[Lot], sales: list[Sale], fx: FxRate, splits: list[Split] | None = None
+           ) -> tuple[list[SaleResult], dict[str, list[OpenLot]]]:
+    """Apply splits and sales in date order (FIFO, or the lots a sale names) and return what is still held.
+
+    A split on the same day as a sale is applied first (brokers apply them before the session opens).
+    """
     open_lots: dict[str, list[OpenLot]] = defaultdict(list)
     for lot in sorted(lots, key=lambda l: (l.acquired, l.id)):
         open_lots[lot.ticker].append(OpenLot(lot, lot.quantity))
+    events: list[tuple[date, int, str, object]] = [(s.day, 0, s.id, s) for s in splits or []]
+    events += [(s.sold, 1, s.id, s) for s in sales]
     results = []
-    for sale in sorted(sales, key=lambda s: (s.sold, s.id)):
+    for day, kind, _, event in sorted(events, key=lambda e: e[:3]):
+        if kind == 0:
+            split: Split = event  # type: ignore[assignment]
+            for o in open_lots[split.ticker]:
+                if o.lot.acquired < split.day and o.remaining > 0:
+                    o.remaining *= split.ratio
+                    o.scale *= split.ratio
+            continue
+        sale: Sale = event  # type: ignore[assignment]
         candidates = [o for o in open_lots[sale.ticker] if o.remaining > 0 and o.lot.acquired <= sale.sold]
         if sale.lot_ids:
             order = {lot_id: i for i, lot_id in enumerate(sale.lot_ids)}
@@ -135,12 +155,12 @@ def _consume(sale: Sale, candidates: list[OpenLot], fx: FxRate) -> SaleResult:
         if left <= 0:
             break
         take = min(left, o.remaining)
-        lot_cost_czk = to_czk(o.lot.cost, o.lot.currency, o.lot.acquired, fx, o.lot.fx_czk)
+        unit_cost_czk = to_czk(o.unit_cost, o.lot.currency, o.lot.acquired, fx, o.lot.fx_czk)
         result.allocations.append(Allocation(
             lot=o.lot,
             quantity=take,
             exempt_time=o.exempt_on(sale.sold),
-            cost_czk=lot_cost_czk * take / o.lot.quantity,
+            cost_czk=unit_cost_czk * take,
             proceeds_czk=price_czk * take,
             fees_czk=fees_czk * take / sale.quantity,
         ))
@@ -230,15 +250,15 @@ def tax_free_quantity(open_lots: list[OpenLot], day: date) -> Decimal:
 
 def plan_sale(lots: list[Lot], sales: list[Sale], ticker: str, quantity: Decimal, day: date, price: Decimal,
               currency: str, fx: FxRate, *, rate: Decimal = RATE_BASIC,
-              include_exempt_in_value_test: bool = True) -> SalePlan:
+              include_exempt_in_value_test: bool = True, splits: list[Split] | None = None) -> SalePlan:
     """What happens if `quantity` units are sold on `day` at `price`: lots used, extra tax this year."""
-    results, open_lots = replay(lots, sales, fx)
+    results, open_lots = replay(lots, sales, fx, splits)
     held_lots = open_lots.get(ticker, [])
     held = sum((o.remaining for o in held_lots), Decimal(0))
     if quantity > held:
         raise ValueError(f"у вас {held.normalize()} шт. {ticker}, а продаж {quantity.normalize()}")
     hypothetical = Sale(id="plan", ticker=ticker, sold=day, quantity=quantity, price=price, currency=currency)
-    after_results, _ = replay(lots, [*sales, hypothetical], fx)
+    after_results, _ = replay(lots, [*sales, hypothetical], fx, splits)
     planned = next(r for r in after_results if r.sale.id == "plan")
     kwargs = {"rate": rate, "include_exempt_in_value_test": include_exempt_in_value_test}
     return SalePlan(
@@ -274,7 +294,7 @@ def upcoming_exemptions(open_lots: dict[str, list[OpenLot]], today: date, horizo
             if prices and ticker in prices:
                 price, currency = prices[ticker]
                 value = to_czk(price * o.remaining, currency, today, fx)
-                cost = to_czk(o.lot.cost, o.lot.currency, o.lot.acquired, fx, o.lot.fx_czk) * o.remaining / o.lot.quantity
+                cost = to_czk(o.unit_cost, o.lot.currency, o.lot.acquired, fx, o.lot.fx_czk) * o.remaining
                 item.unrealized_czk = czk(value - cost)
                 item.tax_if_sold_now_czk = czk(max(Decimal(0), value - cost) * rate)
             out.append(item)

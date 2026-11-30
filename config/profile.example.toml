@@ -28,6 +28,14 @@ quiet_enabled = true
 quiet_start = "22:00"
 quiet_end = "08:00"
 
+[report_reminders]
+# Monthly reminder to export the broker statement and send it to the bot (docs/BROKER_IMPORT.md).
+enabled = true
+day = 6            # first reminder
+repeat_day = 10    # repeat if nothing arrived; then weekly up to `max` messages a month
+time = "10:00"
+max = 3
+
 [profile]
 # Assets, currencies and exposures; matched as whole words in news text and passed to the AI.
 assets = ["UAH", "USD", "EUR", "S&P 500", "Nasdaq", "BTC", "gold"]

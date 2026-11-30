@@ -278,6 +278,44 @@ def cmd_tax(args: argparse.Namespace) -> int:
     return asyncio.run(_tax(args))
 
 
+def cmd_broker(args: argparse.Namespace) -> int:
+    """Preview (and with --yes write) a broker file, the same way the bot does."""
+    from .bot.broker_commands import format_preview
+    from .broker.formats import UnknownFormat
+    from .broker.importer import BrokerImporter
+    from .portfolio.service import PortfolioService
+    from .private import PrivateStore
+
+    settings = load_settings(require_telegram=False)
+    setup_logging("WARNING", "text", settings.secrets())
+    if args.dry_run:
+        store = PrivateStore.ephemeral()  # nothing is written anywhere
+    elif not settings.private_data_key:
+        print("PRIVATE_DATA_KEY is not set (tripwire keygen); use --dry-run to only preview", file=sys.stderr)
+        return 2
+    else:
+        store = PrivateStore(settings.private_path, settings.private_data_key)
+    importer = BrokerImporter(store, portfolio=PortfolioService(store),
+                              files_dir=None if args.dry_run else settings.data_dir / "files")
+    if args.action == "files":
+        for f in store.get("files", []):
+            print(f"{f['received'][:10]}  {f['name']}  {f.get('start')} .. {f.get('end')}")
+        return 0
+    status = 0
+    for name in args.files:
+        try:
+            preview = importer.stage(Path(name).read_bytes(), Path(name).name)
+        except UnknownFormat as exc:
+            print(f"{name}: {exc}")
+            status = 1
+            continue
+        print(_strip_html(format_preview(preview)) + "\n")
+        if preview.total_new and (args.yes or args.dry_run):
+            result = importer.commit(preview.pending_id)
+            print(f"written: {result.added}\n")
+    return status
+
+
 def cmd_keygen(args: argparse.Namespace) -> int:
     from .private import generate_key
 
@@ -332,6 +370,13 @@ def main(argv: list[str] | None = None) -> int:
     tax.add_argument("--year", type=int, help="year of the report (default: this year)")
     tax.add_argument("--today", help="pretend today is YYYY-MM-DD")
     tax.set_defaults(func=cmd_tax)
+
+    broker = sub.add_parser("broker", help="import broker statements (PDF/CSV) into the encrypted store")
+    broker.add_argument("action", choices=["import", "files"])
+    broker.add_argument("files", nargs="*", help="statement files, oldest first")
+    broker.add_argument("--yes", action="store_true", help="write without asking (after reading the preview)")
+    broker.add_argument("--dry-run", action="store_true", help="parse and check only, in memory")
+    broker.set_defaults(func=cmd_broker)
 
     keygen = sub.add_parser("keygen", help="print a new PRIVATE_DATA_KEY for the encrypted portfolio and tax data")
     keygen.set_defaults(func=cmd_keygen)

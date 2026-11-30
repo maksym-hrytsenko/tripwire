@@ -16,7 +16,10 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from .bot import texts as bot_texts
 from .bot.handlers import BotController, sample_alerts
+from .broker import reminders as report_reminders
+from .broker.importer import BrokerImporter
 from .bot.tax_commands import format_reminders
 from .bot.texts import COMMANDS
 from .config import Settings
@@ -76,7 +79,7 @@ class App:
         for warning in warnings:
             log.warning(warning)
 
-        self.private, self.portfolio, self.tax = self._build_private(), None, None
+        self.private, self.portfolio, self.tax, self.importer = self._build_private(), None, None, None
         if self.private is not None:
             self.tax = TaxService(
                 self.private, CnbRates(self.db, method=settings.tax_fx_method),
@@ -85,6 +88,8 @@ class App:
             )
             self.portfolio = PortfolioService(self.private)
             self.portfolio.seed_from_file(self._portfolio_file())
+            self.importer = BrokerImporter(self.private, portfolio=self.portfolio,
+                                           files_dir=None if settings.simulation else settings.data_dir / "files")
             if not settings.simulation:  # simulated news already carry portfolio scenarios
                 self.sources.append(PortfolioSource(
                     SourceInfo(id="portfolio", name="Портфель: новини компаній", kind="portfolio",
@@ -138,6 +143,7 @@ class App:
             http=self.http,
             tax=self.tax,
             quote=None if settings.simulation else self._quote,
+            importer=self.importer,
         )
         self.health = HealthServer(settings.health_host, settings.health_port, self.health_status, self.metrics.render)
         self._stop = asyncio.Event()
@@ -339,6 +345,25 @@ class App:
         self.tax.mark_sent([reminder_key(kind, up) for kind, up in due])
         return len(due)
 
+    async def report_reminder_loop(self) -> None:
+        """Monthly: ask for the broker statement on the 6th, repeat on the 10th and weekly until one arrives."""
+        assert self.importer is not None
+        tz = ZoneInfo(self.settings.timezone)
+        while not self._stop.is_set():
+            try:
+                now = datetime.now(tz)
+                last = self.importer.last_import()
+                state = report_reminders.ReminderState.from_dict(self.db.get_json("report_reminders"))
+                kind, state = report_reminders.due(self.prefs.current, now, last.astimezone(tz) if last else None, state)
+                if kind:
+                    start, end = report_reminders.requested_period(now.date())
+                    head = bot_texts.REMINDER_FIRST if kind == "first" else bot_texts.REMINDER_REPEAT
+                    await self.notifier.send_text(head + bot_texts.report_instructions(start, end), silent=False)
+                self.db.set_json("report_reminders", state.to_dict())
+            except Exception:
+                log.exception("report reminder failed")
+            await self._sleep(600)
+
     async def _sleep(self, seconds: float) -> None:
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._stop.wait(), timeout=seconds)
@@ -375,6 +400,8 @@ class App:
             tasks.append(asyncio.create_task(self.portfolio_loop(), name="portfolio"))
         if self.tax is not None and not self.settings.simulation:
             tasks.append(asyncio.create_task(self.tax_loop(), name="tax"))
+        if self.importer is not None and not self.settings.simulation:
+            tasks.append(asyncio.create_task(self.report_reminder_loop(), name="report-reminders"))
         await self._stop.wait()
         log.info("shutting down")
         for task in tasks:

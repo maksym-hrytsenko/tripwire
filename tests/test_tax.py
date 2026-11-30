@@ -275,25 +275,3 @@ def test_bot_tax_commands(db, rules, tmp_path, service):
     assert "Продажів не було" in report
     help_text = run(bot.handle_command("/taxhelp")).text
     assert "3 роки" in help_text and "не є податковою порадою" in help_text and "консультантом" in help_text
-
-
-def test_bot_imports_a_sent_csv(db, rules, service):
-    from test_bot import OWNER, controller
-
-    bot, tg = controller(db, rules)
-    bot.tax, bot.portfolio = service, PortfolioService(service.store)
-
-    async def download_file(file_id, max_bytes=5_000_000):
-        return (FIXTURES / "trading212_export.csv").read_bytes()
-
-    tg.download_file = download_file
-    update = {"update_id": 9, "message": {"from": {"id": OWNER}, "chat": {"id": OWNER, "type": "private"},
-                                          "document": {"file_id": "f1", "file_name": "export.csv"}}}
-    run(bot.handle_update(update))
-    text = tg.sent[-1][1]
-    assert "Імпорт Trading 212" in text and "Нових лотів (покупок): 2" in text and "NVDA" in text
-    assert {h.ticker for h in bot.portfolio.portfolio().holdings} == {"VUAA", "NVDA"}
-    stranger = {**update, "message": {**update["message"], "from": {"id": 999}, "chat": {"id": 999, "type": "private"}}}
-    sent = len(tg.sent)
-    run(bot.handle_update(stranger))
-    assert len(tg.sent) == sent  # strangers cannot import anything

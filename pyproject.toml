@@ -14,6 +14,7 @@ dependencies = [
     "anthropic>=2.0",
     "tzdata>=2024.1",
     "cryptography>=44",
+    "pypdf>=5.0",
 ]
 
 [project.optional-dependencies]

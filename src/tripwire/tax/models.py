@@ -32,6 +32,8 @@ class Lot:
     isin: str = ""
     ref: str = ""  # broker's transaction id, prevents double import
     fx_czk: Decimal | None = None  # CZK per 1 unit of currency, if fixed by hand
+    instrument_price: Decimal | None = None  # price in the instrument's own currency (charts, average price)
+    instrument_currency: str = ""
 
     @property
     def cost(self) -> Decimal:
@@ -43,6 +45,8 @@ class Lot:
             "quantity": str(self.quantity), "price": str(self.price), "currency": self.currency,
             "fees": str(self.fees), "broker": self.broker, "isin": self.isin, "ref": self.ref,
             "fx_czk": str(self.fx_czk) if self.fx_czk is not None else None,
+            "instrument_price": str(self.instrument_price) if self.instrument_price is not None else None,
+            "instrument_currency": self.instrument_currency,
         }
 
     @classmethod
@@ -52,6 +56,8 @@ class Lot:
             price=dec(d["price"]), currency=d["currency"], fees=dec(d.get("fees", 0)), broker=d.get("broker", ""),
             isin=d.get("isin", ""), ref=d.get("ref", ""),
             fx_czk=dec(d["fx_czk"]) if d.get("fx_czk") not in (None, "") else None,
+            instrument_price=dec(d["instrument_price"]) if d.get("instrument_price") not in (None, "") else None,
+            instrument_currency=d.get("instrument_currency", ""),
         )
 
 
@@ -69,6 +75,8 @@ class Sale:
     ref: str = ""
     fx_czk: Decimal | None = None
     lot_ids: list[str] = field(default_factory=list)  # specific identification; empty = FIFO
+    instrument_price: Decimal | None = None
+    instrument_currency: str = ""
 
     @property
     def proceeds(self) -> Decimal:
@@ -80,6 +88,8 @@ class Sale:
             "price": str(self.price), "currency": self.currency, "fees": str(self.fees), "broker": self.broker,
             "isin": self.isin, "ref": self.ref, "fx_czk": str(self.fx_czk) if self.fx_czk is not None else None,
             "lot_ids": self.lot_ids,
+            "instrument_price": str(self.instrument_price) if self.instrument_price is not None else None,
+            "instrument_currency": self.instrument_currency,
         }
 
     @classmethod
@@ -90,6 +100,8 @@ class Sale:
             isin=d.get("isin", ""), ref=d.get("ref", ""),
             fx_czk=dec(d["fx_czk"]) if d.get("fx_czk") not in (None, "") else None,
             lot_ids=list(d.get("lot_ids", [])),
+            instrument_price=dec(d["instrument_price"]) if d.get("instrument_price") not in (None, "") else None,
+            instrument_currency=d.get("instrument_currency", ""),
         )
 
 
@@ -112,4 +124,27 @@ class Dividend:
     def from_dict(cls, d: dict[str, Any]) -> "Dividend":
         return cls(id=d["id"], ticker=d["ticker"], paid=date.fromisoformat(d["paid"]), gross=dec(d["gross"]),
                    withheld=dec(d.get("withheld", 0)), currency=d["currency"], broker=d.get("broker", ""),
+                   ref=d.get("ref", ""))
+
+
+@dataclass
+class Split:
+    """Stock split (or reverse split): every unit held before `day` becomes `ratio` units.
+
+    The acquisition date of each lot stays the same, so the time test is not restarted.
+    """
+
+    id: str
+    ticker: str
+    day: date
+    ratio: Decimal
+    ref: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "ticker": self.ticker, "day": self.day.isoformat(), "ratio": str(self.ratio),
+                "ref": self.ref}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Split":
+        return cls(id=d["id"], ticker=d["ticker"], day=date.fromisoformat(d["day"]), ratio=dec(d["ratio"]),
                    ref=d.get("ref", ""))

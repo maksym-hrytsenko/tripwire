@@ -46,6 +46,12 @@ class Preferences:
     portfolio_quiet_enabled: bool = True
     portfolio_quiet_start: str = "22:00"
     portfolio_quiet_end: str = "08:00"
+    # Monthly reminder to send the broker statement (broker/reminders.py).
+    report_reminder_enabled: bool = True
+    report_reminder_day: int = 6
+    report_reminder_repeat_day: int = 10
+    report_reminder_time: str = "10:00"
+    report_reminder_max: int = 3
 
     # --- derived helpers -------------------------------------------------
 
@@ -117,6 +123,11 @@ class Preferences:
             raise ValueError("portfolio_min_severity must be important or urgent")
         parse_hhmm(self.portfolio_quiet_start)
         parse_hhmm(self.portfolio_quiet_end)
+        if not 1 <= self.report_reminder_day <= self.report_reminder_repeat_day <= 28:
+            raise ValueError("reminder days must be 1..28, the repeat not before the first")
+        if not 1 <= self.report_reminder_max <= 6:
+            raise ValueError("report_reminder_max must be 1..6")
+        parse_hhmm(self.report_reminder_time)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -158,6 +169,10 @@ class Preferences:
         ):
             if key in pa:
                 data[field_name] = pa[key]
+        rr = raw.get("report_reminders", {})
+        for key in ("enabled", "day", "repeat_day", "time", "max"):
+            if key in rr:
+                data[f"report_reminder_{key}"] = rr[key]
         if "lang" in raw:
             data["lang"] = raw["lang"]
         if "topics_disabled" in raw:

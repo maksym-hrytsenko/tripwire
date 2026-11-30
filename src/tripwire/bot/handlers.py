@@ -17,6 +17,7 @@ from ..sources.base import SourceInfo
 from ..storage import Database, PreferencesStore
 from . import texts
 from .portfolio_commands import PortfolioCommands
+from .broker_commands import BrokerCommands
 from .tax_commands import TaxCommands
 
 log = logging.getLogger(__name__)
@@ -42,7 +43,7 @@ class Reply:
         }
 
 
-class BotController(PortfolioCommands, TaxCommands):
+class BotController(BrokerCommands, PortfolioCommands, TaxCommands):
     def __init__(
         self,
         *,
@@ -62,6 +63,7 @@ class BotController(PortfolioCommands, TaxCommands):
         http: Any = None,
         tax: Any = None,
         quote: Callable[[str], Awaitable[tuple[float, str]]] | None = None,
+        importer: Any = None,
     ):
         self.telegram = telegram
         self.owner_id = owner_id
@@ -79,6 +81,7 @@ class BotController(PortfolioCommands, TaxCommands):
         self.http = http
         self.tax = tax  # tax.service.TaxService or None
         self.quote = quote  # latest price lookup for /whatif
+        self.importer = importer  # broker.importer.BrokerImporter or None
 
     # --- update dispatch ---------------------------------------------------
 
@@ -104,7 +107,7 @@ class BotController(PortfolioCommands, TaxCommands):
                 reply = await self.handle_document(message)
             except ValueError as exc:
                 reply = Reply(texts.BAD_INPUT.format(error=esc(str(exc))))
-            await self.telegram.send_message(self.owner_id, reply.text)
+            await self.telegram.send_message(self.owner_id, reply.text, reply_markup=reply.markup())
             return
         text = (message.get("text") or "").strip()
         if not text:
@@ -431,6 +434,9 @@ class BotController(PortfolioCommands, TaxCommands):
 
     def handle_callback_data(self, data: str) -> Reply | None:
         kind, _, value = data.partition(":")
+        if kind == "imp":
+            action, _, pending_id = value.partition(":")
+            return self.import_callback(action, pending_id)
         if kind == "menu":
             return {"topics": self.topics_view, "sources": self.sources_view, "settings": self.settings_view}.get(
                 value, self.settings_view

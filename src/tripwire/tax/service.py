@@ -14,7 +14,7 @@ from ..private import PrivateStore
 from . import czech
 from .fx import CnbRates
 from .importers import ImportResult, import_csv
-from .models import Dividend, Lot, Sale
+from .models import Dividend, Lot, Sale, Split
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +53,9 @@ class TaxService:
     def dividends(self) -> list[Dividend]:
         return [Dividend.from_dict(d) for d in self.store.get("dividends", [])]
 
+    def splits(self) -> list[Split]:
+        return [Split.from_dict(d) for d in self.store.get("splits", [])]
+
     def add_lot(self, lot: Lot) -> Lot:
         lot.id = lot.id or uuid.uuid4().hex[:8]
         if lot.quantity <= 0 or lot.price < 0:
@@ -69,7 +72,7 @@ class TaxService:
         return sale
 
     def remove(self, item_id: str) -> str:
-        for section in ("lots", "sales", "dividends"):
+        for section in ("lots", "sales", "dividends", "splits"):
             rows = self.store.get(section, [])
             kept = [r for r in rows if r["id"] != item_id]
             if len(kept) != len(rows):
@@ -104,15 +107,16 @@ class TaxService:
         return await self.fx.prefetch(client, self.fx_days(extra))
 
     def open_lots(self) -> dict[str, list[czech.OpenLot]]:
-        _, open_lots = czech.replay(self.lots(), self.sales(), self.fx)
+        _, open_lots = czech.replay(self.lots(), self.sales(), self.fx, self.splits())
         return open_lots
 
     def plan(self, ticker: str, quantity: Decimal, day: date, price: Decimal, currency: str) -> czech.SalePlan:
         return czech.plan_sale(self.lots(), self.sales(), ticker.upper(), quantity, day, price, currency, self.fx,
-                               rate=self.rate, include_exempt_in_value_test=self.include_exempt)
+                               rate=self.rate, include_exempt_in_value_test=self.include_exempt,
+                               splits=self.splits())
 
     def report(self, year: int) -> czech.YearReport:
-        results, _ = czech.replay(self.lots(), self.sales(), self.fx)
+        results, _ = czech.replay(self.lots(), self.sales(), self.fx, self.splits())
         return czech.year_report(results, year, rate=self.rate, include_exempt_in_value_test=self.include_exempt,
                                  dividends=self.dividends(), fx=self.fx)
 
