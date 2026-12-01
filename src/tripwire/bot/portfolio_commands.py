@@ -162,14 +162,15 @@ class PortfolioCommands:
             return Reply(f"{texts.SAVED} Складових: {len(constituents)}.")
         if action == "url":
             url = value.strip()
-            if not url.startswith("https://"):
-                raise ValueError("Потрібне посилання https:// на CSV зі складом фонду")
+            if not (url.startswith("https://") or re.fullmatch(r"nport:[A-Za-z]{2,6}", url)):
+                raise ValueError("Потрібне посилання https:// на CSV чи XLSX зі складом фонду або nport:<тикер фонду США>, "
+                                 "напр. nport:VOO для фонду на S&P 500")
             service.update_holding(ticker, lambda h: setattr(h, "holdings_url", url))
             outcome = await service.refresh_etfs(self.http, force=True) if self.http else {}
             return Reply(f"{texts.SAVED} Оновлення: {esc(outcome.get(holding.ticker, 'відкладено'))}")
         if action == "refresh":
             outcome = await service.refresh_etfs(self.http, force=True)
-            return Reply(f"Оновлення: {esc(outcome.get(holding.ticker, 'немає посилання на CSV'))}")
+            return Reply(f"Оновлення: {esc(outcome.get(holding.ticker, 'немає джерела складу'))}")
         lines = [f"<b>{esc(holding.ticker)}</b> {esc(holding.name)}"]
         if not holding.constituents:
             lines.append("Склад невідомий. " + texts.ETF_USAGE)

@@ -159,3 +159,4 @@ class Alert:
     direction: dict[str, str] = field(default_factory=dict)  # asset -> up | down | unclear (from the model)
     impact: str = ""  # high | medium | low (from the model)
     merge_into: Any = None  # pipeline.gate record: append to that earlier message instead of a new one
+    refutes: Any = None  # pipeline.gate record: a denial of that earlier push, sent as a reply to it

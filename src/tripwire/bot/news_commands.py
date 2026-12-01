@@ -97,7 +97,8 @@ class NewsCommands:
             parts.append("💼")
         url = html.escape(row.url, quote=True)
         return (" · ".join(parts) + IMPACT.get(row.impact, "") +
-                f'\n<a href="{url}">{esc(row.headline[:160])}</a> — {esc(row.source)}\n')
+                f'\n<a href="{url}">{esc(row.headline[:160])}</a> — {esc(row.source)}'
+                f'{f" (+{row.more} джерел)" if row.more else ""}\n')
 
     def topics_page(self, data: str):
         from .handlers import Reply

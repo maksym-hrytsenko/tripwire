@@ -43,6 +43,31 @@ def test_rss_conditional_get():
     assert seen["if-none-match"] == '"abc"' and seen["if-modified-since"] == "Tue"
 
 
+def test_rss_retries_a_stray_cdn_error_once():
+    calls = []
+
+    def flaky(request):
+        calls.append(str(request.url))
+        if len(calls) == 1:
+            return httpx.Response(404)
+        return httpx.Response(200, content=(FIXTURES / "feed.xml").read_bytes())
+
+    def gone(request):
+        calls.append(str(request.url))
+        return httpx.Response(404)
+
+    async def go(handler):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await RssSource(INFO, "https://feed.test/rss", retry_delay=0).fetch(client, SourceState())
+
+    assert len(run(go(flaky)).items) == 2
+    assert calls[1].startswith("https://feed.test/rss?_=")  # past the edge cache
+    calls.clear()
+    with pytest.raises(httpx.HTTPStatusError):
+        run(go(gone))
+    assert len(calls) == 2  # one retry, no more
+
+
 def test_finnhub_parse_and_cursor():
     payload = [
         {"id": 7, "datetime": 1764000000, "headline": "Stocks fall", "url": "https://n.com/1", "source": "Reuters", "summary": "s"},

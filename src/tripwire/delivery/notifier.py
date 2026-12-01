@@ -16,6 +16,7 @@ from ..pipeline.gate import UrgentGate
 from ..pipeline.rules import RuleBook
 from ..preferences import Preferences
 from ..storage.db import Database
+from ..webapp import page_url
 from .formatter import format_alert, format_digest
 
 log = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ class Notifier:
         metrics: Metrics | None = None,
         clock: Callable[[], datetime] | None = None,
         gate: UrgentGate | None = None,
+        analytics_url: str | None = None,
     ):
         self.sender = sender
         self.owner_id = owner_id
@@ -50,18 +52,32 @@ class Notifier:
         self.metrics = metrics or Metrics()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self.gate = gate or UrgentGate(db)
+        self.analytics_url = analytics_url
         self._lock = asyncio.Lock()
         self._last_sent = 0.0
 
     def local_now(self) -> datetime:
         return self._clock().astimezone(ZoneInfo(self.tz))
 
-    async def _send(self, text: str, *, silent: bool) -> object:
+    def chart_markup(self, alert: Alert) -> dict | None:
+        """A button that opens the analytics page at the moment of an urgent market event."""
+        if not self.analytics_url or alert.channel != "market" or not alert.assets:
+            return None
+        asset = next((a for a in alert.assets if a in ("BTC", "ETH", "NVDA")), None)
+        if asset is None:
+            return None
+        url = page_url(self.analytics_url, asset=asset, at=int(alert.item.published_at.timestamp()))
+        return {"inline_keyboard": [[{"text": "📈 Графік", "web_app": {"url": url}}]]}
+
+    async def _send(self, text: str, *, silent: bool, reply_markup: dict | None = None) -> object:
         async with self._lock:
             wait = MIN_INTERVAL - (time.monotonic() - self._last_sent)
             if wait > 0:
                 await asyncio.sleep(wait)
-            result = await self.sender.send_message(self.owner_id, text, silent=silent)
+            if reply_markup:
+                result = await self.sender.send_message(self.owner_id, text, silent=silent, reply_markup=reply_markup)
+            else:
+                result = await self.sender.send_message(self.owner_id, text, silent=silent)
             self._last_sent = time.monotonic()
             self.metrics.inc("messages_sent")
             self.metrics.touch("last_message")
@@ -76,10 +92,28 @@ class Notifier:
         lines = [f"• {html.escape(line[:200], quote=False)}" for line in record.get("related", [])[-8:]]
         text = record["text"] + "\n\n➕ <b>Також про цю подію</b>:\n" + "\n".join(lines)
         try:
-            await self.sender.edit_message(self.owner_id, record["message_id"], text[:4000])
+            await self.sender.edit_message(self.owner_id, record["message_id"], text[:4000], record.get("markup"))
             self.metrics.inc("alerts_merged")
         except Exception:
             log.warning("merge edit failed", extra={"item": alert.item.id})
+
+    async def _refutation(self, alert: Alert, *, silent: bool) -> None:
+        """A denial of an urgent event already pushed: a reply to that message, so the two stay together."""
+        source = html.escape(alert.item.source_name, quote=False)
+        text = (f"⚠️ <b>Можливе спростування</b> події вище\n"
+                f"<a href=\"{html.escape(alert.item.url)}\">{html.escape(alert.item.title[:300], quote=False)}</a> — {source}")
+        async with self._lock:
+            wait = MIN_INTERVAL - (time.monotonic() - self._last_sent)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            try:
+                await self.sender.send_message(self.owner_id, text, silent=silent,
+                                               reply_to=alert.refutes.get("message_id"))
+                self.metrics.inc("refutations_sent")
+            except Exception:
+                self.metrics.inc("delivery_errors")
+                log.warning("refutation delivery failed", extra={"item": alert.item.id})
+            self._last_sent = time.monotonic()
 
     async def send_text(self, text: str, *, silent: bool = True) -> None:
         """Service messages (tax reminders): paused means paused, quiet hours hold nothing here."""
@@ -111,6 +145,9 @@ class Notifier:
             if alert.merge_into is not None:
                 await self._merge(alert)
                 continue
+            if alert.refutes is not None:
+                await self._refutation(alert, silent=quiet and prefs.urgent_in_quiet != "sound")
+                continue
             if alert.severity >= Severity.URGENT:
                 if quiet and prefs.urgent_in_quiet == "hold":
                     self._defer(alert)
@@ -122,11 +159,12 @@ class Notifier:
                     continue
                 silent = True
             text = format_alert(alert, self.rules, lang=prefs.lang, tz=self.tz)
+            markup = self.chart_markup(alert) if alert.severity >= Severity.URGENT else None
             try:
-                result = await self._send(text, silent=silent)
+                result = await self._send(text, silent=silent, reply_markup=markup)
                 if alert.severity >= Severity.URGENT:
                     message_id = result.get("message_id") if isinstance(result, dict) else None
-                    self.gate.attach_message(alert.item.id, message_id, text)
+                    self.gate.attach_message(alert.item.id, message_id, text, markup)
             except Exception:
                 self.metrics.inc("delivery_errors")
                 log.exception("delivery failed", extra={"item": alert.item.id})

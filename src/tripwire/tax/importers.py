@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
-from .models import Dividend, Lot, Sale, dec
+from .models import Dividend, Lot, Sale, Split, dec
 
 
 @dataclass
@@ -28,6 +28,7 @@ class ImportResult:
     lots: list[Lot] = field(default_factory=list)
     sales: list[Sale] = field(default_factory=list)
     dividends: list[Dividend] = field(default_factory=list)
+    splits: list[Split] = field(default_factory=list)
     names: dict[str, str] = field(default_factory=dict)  # ticker -> instrument name
     skipped: dict[str, int] = field(default_factory=dict)  # action -> count
     errors: list[str] = field(default_factory=list)
@@ -89,10 +90,16 @@ def _trading212(rows: list[dict[str, str]]) -> ImportResult:
     result = ImportResult("Trading 212")
     fee_columns = [k for k in (rows[0].keys() if rows else []) if
                    re.search(r"fee|stamp duty|transaction tax", k, re.IGNORECASE) and not k.lower().startswith("currency (")]
+    split_legs: dict[tuple[str, str], dict[str, Decimal]] = {}
     for n, row in enumerate(rows, start=2):
         action = row.get("Action", "").lower()
         try:
-            if action.endswith("buy") or action.endswith("sell"):
+            if action.startswith("stock split"):
+                # "Stock split close" takes the old position away, "Stock split open" books the new one at the
+                # same moment: a split, not a sale and a purchase (the time test keeps the purchase dates).
+                leg = "close" if action.endswith("close") else "open"
+                split_legs.setdefault((row["Ticker"].upper(), row["Time"]), {})[leg] = dec(row["No. of shares"])
+            elif action.endswith("buy") or action.endswith("sell"):
                 ticker = row["Ticker"].upper()
                 shares = dec(row["No. of shares"])
                 total = _num(row, "Total")
@@ -122,7 +129,25 @@ def _trading212(rows: list[dict[str, str]]) -> ImportResult:
                 result.skip(row.get("Action", "?"))
         except (KeyError, ValueError, InvalidOperation, ZeroDivisionError) as exc:
             result.errors.append(f"рядок {n}: {type(exc).__name__} {exc}")
+    for (ticker, at), legs in split_legs.items():
+        if set(legs) != {"open", "close"} or not legs["close"]:
+            result.errors.append(f"поділ {ticker} {at}: немає пари open/close")
+            continue
+        ratio = split_ratio(legs["open"], legs["close"])
+        ref = _id("split", ticker, at, legs["open"], legs["close"])
+        result.splits.append(Split(id=_id("split", ref), ticker=ticker, day=_date(at), ratio=ratio, ref=ref))
     return result
+
+
+def split_ratio(new: Decimal, old: Decimal) -> Decimal:
+    """new / old, snapped to a simple ratio (4:1, 1:10, 3:2) when fractional shares blur it."""
+    from fractions import Fraction
+
+    exact = Fraction(new) / Fraction(old)
+    simple = exact.limit_denominator(20)
+    if abs(simple - exact) <= exact * Fraction(1, 1000):
+        exact = simple
+    return (Decimal(exact.numerator) / Decimal(exact.denominator)).quantize(Decimal("0.000001")).normalize()
 
 
 def _ibkr(rows: list[dict[str, str]]) -> ImportResult:

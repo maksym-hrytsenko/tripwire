@@ -69,6 +69,28 @@ class ChartService:
 
         self.store.update("targets", change, default={})
 
+    def all_targets(self) -> dict[str, list[float]]:
+        return {t: list(v) for t, v in self.store.get("targets", {}).items() if v}
+
+    def target_crossings(self, ticker: str, price: float) -> list[tuple[float, str]]:
+        """Target levels the price crossed since the last check: (level, "up" | "down"). The side of every level is
+        remembered in the private store; the first check only remembers it."""
+        ticker = ticker.upper()
+        levels = self.targets(ticker)
+        sides = self.store.get("target_sides", {})
+        known = dict(sides.get(ticker, {}))
+        crossed = []
+        now = {}
+        for level in levels:
+            side = "above" if price >= level else "below"
+            before = known.get(f"{level:g}")
+            if before is not None and before != side:
+                crossed.append((level, "up" if side == "above" else "down"))
+            now[f"{level:g}"] = side
+        if now != known:
+            self.store.update("target_sides", lambda d: {**d, ticker: now}, default={})
+        return crossed
+
     def subscription(self) -> Subscription:
         return Subscription.from_dict(self.store.get("chart_subscription"))
 

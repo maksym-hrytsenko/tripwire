@@ -32,6 +32,16 @@ def load_dotenv(path: Path, environ: dict[str, str] | None = None) -> None:
         environ.setdefault(key, value)
 
 
+def _https_url(value: str) -> str | None:
+    """Telegram opens Mini Apps only over HTTPS; anything else turns the analytics links off."""
+    value = value.strip()
+    if not value:
+        return None
+    if not value.startswith("https://"):
+        raise ConfigError("ANALYTICS_URL must start with https://")
+    return value if value.endswith("/") else value + "/"
+
+
 def _bool(value: str | None, default: bool) -> bool:
     if value is None or value == "":
         return default
@@ -68,6 +78,13 @@ class Settings:
     impact_prior_events: int = 10
     market_assets_file: Path | None = None
     urgent_rules_file: Path | None = None  # own copy of data/urgent.toml (URGENT_RULES_FILE)
+    analytics_url: str | None = None  # public HTTPS address of the analytics page (ANALYTICS_URL, docs/ANALYTICS.md)
+    imap_host: str | None = None  # broker reports mailbox (docs/BROKER_IMPORT.md); the password only in .env
+    imap_user: str | None = None
+    imap_password: str | None = None
+    imap_folder: str = "INBOX"
+    imap_senders: tuple[str, ...] = ("trading212.com",)
+    imap_interval: int = 1800
     private_data_key: str | None = None
     portfolio_file: Path = Path("config/portfolio.toml")
     portfolio_interval: int = 300
@@ -89,7 +106,7 @@ class Settings:
     def secrets(self) -> list[str]:
         """Values that must never appear in logs."""
         return [s for s in (self.telegram_bot_token, self.anthropic_api_key, self.finnhub_api_key,
-                            self.private_data_key) if s]
+                            self.private_data_key, self.imap_password) if s]
 
     @property
     def private_path(self) -> Path:
@@ -173,6 +190,13 @@ def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram:
         impact_prior_events=num("IMPACT_PRIOR_EVENTS", 10, int),
         market_assets_file=Path(assets_file) if assets_file else None,
         urgent_rules_file=Path(env["URGENT_RULES_FILE"]) if env.get("URGENT_RULES_FILE") else None,
+        analytics_url=_https_url(env.get("ANALYTICS_URL", "")),
+        imap_host=env.get("IMAP_HOST", "").strip() or None,
+        imap_user=env.get("IMAP_USER", "").strip() or None,
+        imap_password=env.get("IMAP_PASSWORD", "").strip() or None,
+        imap_folder=env.get("IMAP_FOLDER", "INBOX").strip() or "INBOX",
+        imap_senders=tuple(s.strip() for s in env.get("IMAP_SENDERS", "trading212.com").split(",") if s.strip()),
+        imap_interval=num("IMAP_INTERVAL", 1800, int),
         private_data_key=env.get("PRIVATE_DATA_KEY", "").strip() or None,
         portfolio_file=Path(env.get("PORTFOLIO_FILE", "config/portfolio.toml")),
         portfolio_interval=max(60, num("PORTFOLIO_INTERVAL", 300, int)),

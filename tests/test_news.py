@@ -163,3 +163,32 @@ def test_bot_news_pages_filters_and_translate(db, rules, prefs):
     assert "різко рухали" in run(bot.handle_command("/level important")).text
     run(bot.handle_command("/translate cs"))
     assert bot.prefs.current.translate_lang == "cs"
+
+
+def test_news_list_shows_one_row_per_event_and_dedup_reads_the_text(db):
+    from datetime import datetime, timedelta, timezone
+
+    from tripwire.models import RawItem
+    from tripwire.news.archive import NewsArchive, NewsFilter
+    from tripwire.pipeline.dedup import Deduplicator, DedupKind
+    from tripwire.pipeline.normalize import normalize
+
+    now = datetime.now(timezone.utc)
+    for i, (cluster, score) in enumerate((("c1", 60), ("c1", 70), ("c1", 55), ("c2", 50))):
+        db.add_item(item_id=f"i{i}", source_id=f"s{i}", title=f"Headline {i}", url=f"https://x/{i}", tokens=frozenset(),
+                    published_at=now - timedelta(minutes=i), fetched_at=now, cluster_id=cluster, score=score,
+                    severity="important")
+    rows, total = NewsArchive(db).query(NewsFilter(level="i", period="d"), [], now=now)
+    assert total == 2 and [(r.id, r.more) for r in rows] == [("i1", 2), ("i3", 0)]
+
+    dedup = Deduplicator()
+    text = ("The central bank raised its key rate by 50 basis points to 4.25% on Thursday, citing persistent "
+            "inflation in services and a tight labour market.")
+
+    def item(title, source):
+        return normalize(RawItem(source_id=source, source_name=source, title=title, url=f"https://{source}/a",
+                                 summary=text, published_at=now), now)
+
+    first = dedup.check(item("Central bank lifts rates by half a point as inflation persists", "a"))
+    second = dedup.check(item("Central bank delivers 50bp rate hike, rates now at 4.25%", "b"))
+    assert first.kind == DedupKind.NEW and second.kind == DedupKind.SAME_EVENT

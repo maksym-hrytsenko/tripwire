@@ -21,6 +21,7 @@ from .portfolio_commands import PortfolioCommands
 from .broker_commands import BrokerCommands
 from .chart_commands import ChartCommands
 from .urgent_commands import UrgentCommands
+from .analytics_commands import AnalyticsCommands
 from .news_commands import NewsCommands
 from .tax_commands import TaxCommands
 
@@ -37,7 +38,7 @@ def esc(value: str) -> str:
 @dataclass
 class Reply:
     text: str
-    keyboard: list[list[tuple[str, str]]] | None = None  # rows of (label, callback data or "url:https://…")
+    keyboard: list[list[tuple[str, str]]] | None = None  # rows of (label, callback data, "url:…" or "webapp:…")
     photo: bytes | None = None  # PNG; the text becomes its caption
 
     def markup(self) -> dict | None:
@@ -47,12 +48,15 @@ class Reply:
         def button(label: str, data: str) -> dict:
             if data.startswith("url:"):
                 return {"text": label, "url": data[4:]}
+            if data.startswith("webapp:"):  # a Telegram Mini App (private chats only, which is all this bot has)
+                return {"text": label, "web_app": {"url": data[7:]}}
             return {"text": label, "callback_data": data}
 
         return {"inline_keyboard": [[button(label, data) for label, data in row] for row in self.keyboard]}
 
 
-class BotController(BrokerCommands, ChartCommands, UrgentCommands, NewsCommands, PortfolioCommands, TaxCommands):
+class BotController(AnalyticsCommands, BrokerCommands, ChartCommands, UrgentCommands, NewsCommands, PortfolioCommands,
+                    TaxCommands):
     def __init__(
         self,
         *,
@@ -77,6 +81,8 @@ class BotController(BrokerCommands, ChartCommands, UrgentCommands, NewsCommands,
         news: Any = None,
         translator: Any = None,
         urgent: Any = None,
+        analytics_url: str | None = None,
+        analytics_link: Callable[[], str] | None = None,
     ):
         self.telegram = telegram
         self.owner_id = owner_id
@@ -99,6 +105,8 @@ class BotController(BrokerCommands, ChartCommands, UrgentCommands, NewsCommands,
         self.news = news  # news.archive.NewsArchive or None
         self.translator = translator  # news.translate.Translator or None (no API key)
         self.urgent = urgent  # urgent.filter.UrgentFilter: what can be urgent
+        self.analytics_url = analytics_url  # the analytics page (HTTPS) or None
+        self.analytics_link = analytics_link  # () -> a personal link token for a browser
 
     # --- update dispatch ---------------------------------------------------
 
@@ -207,6 +215,8 @@ class BotController(BrokerCommands, ChartCommands, UrgentCommands, NewsCommands,
             [("🌙 Тихі години вкл/викл", "toggle:quiet"), ("🌐 Мова", "menu:lang")],
             [("▶️ Відновити" if p.paused else "⏸ Пауза", "toggle:pause"), ("🤖 ШІ вкл/викл", "toggle:ai")],
         ]
+        if self.analytics_url:
+            keyboard.append([("📈 Відкрити аналітику", "webapp:" + self.analytics_url)])
         return Reply(text, keyboard)
 
     def cmd_thresholds(self, args: str) -> Reply:
@@ -484,6 +494,14 @@ class BotController(BrokerCommands, ChartCommands, UrgentCommands, NewsCommands,
         if kind == "lang" and value in ("uk", "en"):
             self.prefs.update(lambda p: setattr(p, "lang", value))
             return self.settings_view()
+        if kind == "learn" and self.urgent is not None:
+            action, _, n = value.partition(":")
+            try:
+                done = self._urgent_learn(f"{action} {n}")
+            except (ValueError, IndexError):
+                done = Reply("Список змінився, ось новий.")
+            fresh = self._urgent_learn("")  # the list is redrawn, so the numbers on the buttons stay right
+            return Reply(done.text + "\n\n" + fresh.text, fresh.keyboard)
         if kind == "toggle":
             field = {"quiet": "quiet_enabled", "pause": "paused", "ai": "ai_enabled"}.get(value)
             if field:

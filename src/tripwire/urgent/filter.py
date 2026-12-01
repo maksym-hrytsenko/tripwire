@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .events import EventClassifier, EventSignal, TypeHistory, WatchedAsset
+from .macro import MacroSurprise
 from .similarity import ExemplarIndex
 
 
@@ -43,10 +44,11 @@ class SimilaritySettings:
 
 class UrgentFilter:
     def __init__(self, classifier: EventClassifier, index: ExemplarIndex | None = None,
-                 settings: SimilaritySettings | None = None):
+                 settings: SimilaritySettings | None = None, macro: MacroSurprise | None = None):
         self.classifier = classifier
         self.index = index
         self.settings = settings or SimilaritySettings()
+        self.macro = macro
 
     @classmethod
     def load(cls, path: Path | None = None) -> "UrgentFilter":
@@ -61,7 +63,7 @@ class UrgentFilter:
             if type_id in classifier.types:
                 classifier.types[type_id] = replace(classifier.types[type_id], history=TypeHistory(
                     int(st.get("moves", 0)), float(st.get("median_move", 0.0)), str(st.get("period", ""))))
-        return cls(classifier, index, SimilaritySettings.from_dict(data.get("similarity", {})))
+        return cls(classifier, index, SimilaritySettings.from_dict(data.get("similarity", {})), MacroSurprise.load())
 
     @property
     def types(self):
@@ -74,8 +76,23 @@ class UrgentFilter:
     def watched(self, specs: list[str]) -> list[WatchedAsset]:
         return self.classifier.assets(specs)
 
+    def macro_signal(self, title: str, watched: list[WatchedAsset]) -> EventSignal | None:
+        """A scheduled release far from its forecast (data/macro_surprise.json)."""
+        etype = self.classifier.types.get("macro_surprise")
+        surprise = self.macro.check(title) if (self.macro is not None and etype is not None) else None
+        if surprise is None or not watched:
+            return None
+        signal = EventSignal(etype, etype.base, [a.symbol for a in watched], entity=surprise.key.lower(),
+                             reasons=[f"macro surprise {surprise.z:.1f} >= {self.macro.z_min} -> macro_surprise "
+                                      f"+{etype.base}"])
+        signal.surprise = surprise.describe()
+        return signal
+
     def evaluate(self, text: str, title: str, assets: list[str], *, official: bool = False) -> EventSignal | None:
         watched = self.classifier.assets(assets)
+        macro = self.macro_signal(title, watched)
+        if macro is not None:
+            return macro
         signal = self.classifier.classify(text, watched, official=official)
         if self.index is None or not len(self.index):
             return signal

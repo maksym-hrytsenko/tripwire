@@ -248,6 +248,16 @@ patterns = [
   "(cpi|inflation|payrolls?|jobs) (\\w+ ){0,5}(hotter|cooler|higher|lower|stronger|weaker) than (expected|forecast)",
 ]
 
+[types.macro_surprise]
+# No patterns: a print becomes this type only through the surprise check (urgent/macro.py,
+# data/macro_surprise.json from analysis/macro.py): actual vs forecast of a watched US release, z >= 3.
+label_uk = "Сюрприз у макроданих"
+scope = "market"
+base = 80
+urgent = true
+patterns = []
+why = "Макродані різко розійшлися з прогнозом; лише такі (у 3+ рази більше звичайного промаху) у 2025–2026 частіше йшли разом із різким рухом"
+
 [types.exchange_hack]
 label_uk = "Злам біржі чи протоколу"
 scope = "crypto"

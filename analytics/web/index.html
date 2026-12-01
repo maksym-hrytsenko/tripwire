@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>Tripwire · різкі рухи й новини</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="chart.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Різкі рухи й новини</h1>
+      <p class="sub" id="status">Завантаження…</p>
+    </div>
+    <button type="button" class="ghost" id="toggle-filters" aria-expanded="true" aria-controls="filters">Фільтри</button>
+  </header>
+
+  <section class="filters" id="filters" aria-label="Фільтри">
+    <div class="presets" role="group" aria-label="Період">
+      <button type="button" data-days="1">1Д</button>
+      <button type="button" data-days="7">1Т</button>
+      <button type="button" data-days="30">1М</button>
+      <button type="button" data-days="91">3М</button>
+      <button type="button" data-days="365">1Р</button>
+      <button type="button" data-days="0">Усе</button>
+    </div>
+    <label>Актив
+      <select id="f-asset">
+        <option value="">Усі</option><option>BTC</option><option>ETH</option><option>NVDA</option>
+      </select>
+    </label>
+    <label>Напрямок
+      <select id="f-dir">
+        <option value="">Обидва</option><option value="up">▲ Зростання</option><option value="down">▼ Падіння</option>
+      </select>
+    </label>
+    <label>Причина
+      <select id="f-cat"><option value="">Усі типи</option></select>
+    </label>
+    <label class="range">Сила |z| ≥ <output id="f-z-out">6</output>
+      <input type="range" id="f-z" min="6" max="20" step="0.5" value="6">
+    </label>
+    <label>Новина
+      <select id="f-news">
+        <option value="">Усі</option><option value="yes">З новиною-причиною</option><option value="no">Без явної новини</option>
+      </select>
+    </label>
+    <label>Фільтр бота
+      <select id="f-bot">
+        <option value="">Усі</option><option value="push">Визнав терміновими</option><option value="miss">Пропустив</option>
+      </select>
+    </label>
+  </section>
+
+  <section class="legend" aria-label="Позначення">
+    <span><i class="lg tri up"></i>▲ ріст / <i class="lg tri down"></i>▼ падіння, розмір = сила руху</span>
+    <span><i class="lg dot news"></i>знайдено новину-причину</span>
+    <span><i class="lg dot none"></i>без явної новини</span>
+    <span><b class="bolt">ϟ</b>бот надіслав би термінове</span>
+  </section>
+
+  <main>
+    <section class="block" id="block-crypto">
+      <div class="chart-head"><h2>BTC/USDT</h2><span class="res" id="res-BTC"></span></div>
+      <canvas class="chart" id="chart-BTC" tabindex="0" aria-label="Графік BTC"></canvas>
+      <div class="chart-head"><h2>ETH/USDT</h2><span class="res" id="res-ETH"></span></div>
+      <canvas class="chart" id="chart-ETH" tabindex="0" aria-label="Графік ETH"></canvas>
+    </section>
+    <section class="block" id="block-nvda">
+      <div class="chart-head"><h2>NVDA</h2><span class="res" id="res-NVDA"></span>
+        <span class="hint">годинні свічки з торгами до й після біржі; 15-хвилинні — з грудня 2026</span></div>
+      <canvas class="chart" id="chart-NVDA" tabindex="0" aria-label="Графік NVDA"></canvas>
+    </section>
+
+    <section class="summary" aria-label="Підсумок за фільтрами">
+      <div class="tiles" id="tiles"></div>
+      <div class="months">
+        <div class="chart-head"><h2>Події за місяцями</h2>
+          <span class="keys"><i class="lg sq news"></i>з новиною <i class="lg sq none"></i>без явної новини</span></div>
+        <canvas id="months" class="months-chart" aria-label="Кількість подій за місяцями"></canvas>
+      </div>
+      <div class="table-wrap">
+        <div class="chart-head"><h2>Список подій</h2><span class="hint" id="table-hint"></span></div>
+        <table id="events-table">
+          <thead><tr><th>Час</th><th>Актив</th><th>Рух</th><th>|z|</th><th>Причина</th><th>Новина</th><th>Бот</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <button type="button" class="ghost" id="more" hidden>Показати ще</button>
+      </div>
+    </section>
+  </main>
+
+  <aside class="detail" id="detail" hidden aria-live="polite">
+    <button type="button" class="close" id="detail-close" aria-label="Закрити">×</button>
+    <div id="detail-body"></div>
+  </aside>
+  <div class="tooltip" id="tooltip" hidden></div>
+  <div class="gate" id="gate" hidden>
+    <h2>Доступ лише власнику</h2>
+    <p>Відкрийте сторінку з бота: команда <b>/analytics</b> або кнопка «📈 Графік» у терміновому сповіщенні.
+      Посилання для браузера діє 30 днів.</p>
+  </div>
+</body>
+</html>

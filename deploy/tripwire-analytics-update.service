@@ -1,0 +1,20 @@
+# One run of the analytics update (analytics/update.py): new candles, new moves, their news. Started by the timer.
+[Unit]
+Description=Tripwire analytics update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=bot
+Group=bot
+WorkingDirectory=/home/bot/tripwire
+ExecStart=/home/bot/tripwire/.venv/bin/python -m analytics.update
+TimeoutStartSec=600
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ReadWritePaths=/home/bot/tripwire/data
+MemoryMax=300M

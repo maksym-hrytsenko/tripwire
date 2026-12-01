@@ -51,7 +51,44 @@ class UrgentCommands:
             return Reply(self._urgent_types())
         if action in ("check", "test", "перевірити"):
             return Reply(self._urgent_check(rest))
+        if action in ("learn", "зразки"):
+            return self._urgent_learn(rest)
         raise ValueError(texts.URGENT_USAGE)
+
+    def _urgent_learn(self, rest: str):
+        """Level-2 exemplars from live feedback: candidates, add, list, remove."""
+        from ..urgent import learning
+        from .handlers import Reply
+
+        sub, _, arg = rest.partition(" ")
+        sub = sub.lower()
+        watched = self.prefs.current.urgent_assets
+        if sub in ("list", "список"):
+            entries = learning.learned(self.db)
+            if not entries:
+                return Reply("Власних зразків ще немає. Кандидати: /urgent learn")
+            lines = [f"{i + 1}. {esc(e['title'][:140])} — {e['type']}, {e['asset']} z {e['z']}, {e['when']}"
+                     for i, e in enumerate(entries)]
+            return Reply("<b>Ваші зразки рівня 2</b>\n" + "\n".join(lines) + "\n\nПрибрати: /urgent learn remove N")
+        if sub in ("remove", "прибрати"):
+            gone = learning.remove(self.db, self.urgent, _int(arg, 1, 10_000, "Формат: /urgent learn remove 2") - 1)
+            return Reply(f"{texts.SAVED} Прибрано: {esc(gone['title'][:140])}" if gone else "Немає такого номера.")
+        found = learning.candidates(self.db, self.urgent, watched)
+        if sub in ("add", "додати", "skip", "пропустити"):
+            n = _int(arg, 1, max(1, len(found)), "Формат: /urgent learn add 1")
+            chosen = found[n - 1]
+            if sub in ("add", "додати"):
+                learning.add(self.db, self.urgent, chosen)
+                return Reply(f"{texts.SAVED} Новий зразок рівня 2 ({chosen.type}): {esc(chosen.title[:160])}")
+            learning.reject(self.db, chosen.title)
+            return Reply("Більше не пропонуватиму: " + esc(chosen.title[:160]))
+        if not found:
+            return Reply(texts.LEARN_EMPTY.format(z=learning.LEARN_Z, days=learning.DAYS))
+        lines = [f"{i + 1}. {esc(c.title[:140])}\n   {c.type} · {c.asset} z {c.z} ({c.move:.1f}%) · {c.when}"
+                 for i, c in enumerate(found[:10])]
+        keyboard = [[(f"➕ {i + 1}", f"learn:add:{i + 1}"), (f"✖ {i + 1}", f"learn:skip:{i + 1}")]
+                    for i in range(min(10, len(found)))]
+        return Reply(texts.LEARN_HEAD.format(z=learning.LEARN_Z) + "\n\n" + "\n".join(lines), keyboard)
 
     def cmd_crypto(self, args: str):
         """The command of the previous version."""

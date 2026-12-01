@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import html
 import logging
 import os
 import random
@@ -26,6 +27,7 @@ from .news.translate import Translator
 from .bot.tax_commands import format_reminders
 from .bot.texts import COMMANDS
 from .config import Settings
+from .urgent import learning
 from .urgent.filter import UrgentFilter
 from .delivery.notifier import Notifier
 from .delivery.telegram import TelegramClient, TelegramError
@@ -42,6 +44,7 @@ from .market.prices import (
 from .market.stats import ImpactStats
 from .market.tracker import ReactionTracker
 from .monitoring.health import HealthServer
+from .monitoring import review
 from .monitoring.metrics import Metrics
 from .pipeline.ai import AiAssessor
 from .pipeline.pipeline import Pipeline
@@ -55,6 +58,7 @@ from .sources.simulator import SimulatorSource, load_scenarios
 from .storage import Database, PreferencesStore
 from .tax.fx import CnbRates
 from .tax.service import TaxService, reminder_key
+from .webapp import sign_link
 
 log = logging.getLogger(__name__)
 
@@ -125,6 +129,7 @@ class App:
             )
         self.market = self._build_market() if settings.market_enabled else None
         self.urgent = UrgentFilter.load(settings.urgent_rules_file)
+        learning.attach(self.db, self.urgent)  # the owner's exemplars from live feedback (/urgent learn)
         self.pipeline = Pipeline(
             self.db,
             self.rules,
@@ -139,7 +144,7 @@ class App:
         )
         self.notifier = Notifier(
             self.telegram, settings.owner_id, self.rules, lambda: self.prefs.current, self.db,
-            tz=settings.timezone, metrics=self.metrics,
+            tz=settings.timezone, metrics=self.metrics, analytics_url=settings.analytics_url,
         )
         intraday = tuple(w for w in settings.reaction_windows if not w.endswith("d")) or tuple(settings.reaction_windows)
         self.news = NewsArchive(self.db, tz=settings.timezone, z_threshold=settings.impact_z, windows=intraday)
@@ -169,6 +174,8 @@ class App:
             news=self.news,
             translator=self.translator,
             urgent=self.urgent,
+            analytics_url=settings.analytics_url,
+            analytics_link=lambda: sign_link(settings.telegram_bot_token, settings.owner_id),
         )
         self.health = HealthServer(settings.health_host, settings.health_port, self.health_status, self.metrics.render)
         self._stop = asyncio.Event()
@@ -299,6 +306,10 @@ class App:
         while not self._stop.is_set():
             try:
                 await self.notifier.flush_deferred()
+                if not self.settings.simulation:
+                    reminder = review.check(self.db, self.settings.data_dir / "analytics.db")
+                    if reminder:
+                        await self.notifier.send_text(reminder, silent=True)
                 pruned = self.db.prune(timedelta(days=14))
                 if pruned:
                     log.info("pruned old items", extra={"count": pruned})
@@ -365,6 +376,27 @@ class App:
                 log.exception("chart summary failed")
             await self._sleep(300)
 
+    async def target_loop(self) -> None:
+        """Every 10 minutes: a message when a price crosses one of the owner's /target levels."""
+        assert self.charts is not None
+        while not self._stop.is_set():
+            try:
+                for ticker, levels in self.charts.all_targets().items():
+                    holding = self.portfolio.portfolio().get(ticker) if self.portfolio else None
+                    try:
+                        price, currency = await self._quote(holding.symbol if holding else ticker)
+                    except Exception:
+                        continue
+                    for level, direction in self.charts.target_crossings(ticker, price):
+                        arrow = "⬆️ вище" if direction == "up" else "⬇️ нижче"
+                        await self.notifier.send_text(
+                            bot_texts.TARGET_HIT.format(ticker=html.escape(ticker), level=f"{level:g}", arrow=arrow,
+                                                        price=f"{price:,.2f}", currency=html.escape(currency)),
+                            silent=False)
+            except Exception:
+                log.exception("target check failed")  # no tickers or levels in the log
+            await self._sleep(600)
+
     async def tax_loop(self) -> None:
         """Once a day after TAX_REMINDER_HOUR: lots passing the 3-year test soon, today, or worth waiting for."""
         assert self.tax is not None
@@ -418,6 +450,29 @@ class App:
                 log.exception("report reminder failed")
             await self._sleep(600)
 
+    async def mailbox_loop(self) -> None:
+        """Broker reports from the dedicated mailbox, staged like a file sent in Telegram (owner confirms)."""
+        from .broker.mailbox import Mailbox
+
+        s = self.settings
+        mailbox = Mailbox(s.imap_host or "", s.imap_user or "", s.imap_password or "", folder=s.imap_folder,
+                          senders=list(s.imap_senders))
+        while not self._stop.is_set():
+            try:
+                reports = await asyncio.to_thread(mailbox.fetch)
+                staged = set()
+                for report in reports:
+                    head = bot_texts.MAILBOX_HEAD.format(name=html.escape(report.name),
+                                                         subject=html.escape(report.subject[:120]))
+                    reply = self.bot.stage_reply(report.data, report.name, head)
+                    await self.telegram.send_message(self.settings.owner_id, reply.text, reply_markup=reply.markup())
+                    staged.add(report.uid)
+                await asyncio.to_thread(mailbox.mark_read, staged)
+                self.metrics.touch("last_mailbox_ok")
+            except Exception as exc:  # wrong password, server down: try again later, no secrets in the log
+                log.warning("mailbox check failed", extra={"error": type(exc).__name__})
+            await self._sleep(s.imap_interval)
+
     async def _sleep(self, seconds: float) -> None:
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._stop.wait(), timeout=seconds)
@@ -458,6 +513,10 @@ class App:
             tasks.append(asyncio.create_task(self.report_reminder_loop(), name="report-reminders"))
         if self.charts is not None and not self.settings.simulation:
             tasks.append(asyncio.create_task(self.chart_summary_loop(), name="chart-summaries"))
+            tasks.append(asyncio.create_task(self.target_loop(), name="targets"))
+        if self.importer is not None and self.settings.imap_host and self.settings.imap_password \
+                and not self.settings.simulation:
+            tasks.append(asyncio.create_task(self.mailbox_loop(), name="mailbox"))
         await self._stop.wait()
         log.info("shutting down")
         for task in tasks:

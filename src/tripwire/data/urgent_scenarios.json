@@ -21,5 +21,8 @@
   {"minutes": 2200, "source": "financialjuice", "title": "US imposes new export controls on AI chips to China", "expect": "push"},
   {"minutes": 2300, "source": "financialjuice", "title": "BREAKING: Russia declares war on a NATO member after a missile attack", "expect": "push"},
   {"minutes": 2310, "source": "financialjuice", "title": "Kyiv under assault from Russian ballistic missiles: mayor", "expect": "archive"},
+  {"minutes": 2400, "source": "financialjuice", "title": "US CPI YOY ACTUAL 3.1% (FORECAST 3.0%, PREVIOUS 2.9%) $MACRO", "expect": "archive"},
+  {"minutes": 3840, "source": "financialjuice", "title": "US CPI YOY ACTUAL 3.7% (FORECAST 3.0%, PREVIOUS 2.9%) $MACRO", "expect": "push"},
+  {"minutes": 3840, "source": "financialjuice", "title": "US CORE CPI MOM ACTUAL 0.8% (FORECAST 0.3%, PREVIOUS 0.3%) $MACRO", "expect": "merge"},
   {"minutes": 20000, "source": "financialjuice", "title": "BREAKING: Nvidia board reinstates Jensen Huang as President and CEO", "expect": "push"}
 ]

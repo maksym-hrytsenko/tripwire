@@ -1,0 +1,12 @@
+# The analytics page on the existing HTTPS site of the server (Caddy gets the certificate itself).
+# Install once (as root):
+#   cp deploy/Caddyfile.analytics /etc/caddy/tripwire-analytics.caddy
+#   add the line   import /etc/caddy/tripwire-analytics.caddy   inside the site block of /etc/caddy/Caddyfile
+#   caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+# The bot gets the address through a systemd drop-in (not .env):
+#   /etc/systemd/system/tripwire.service.d/analytics.conf
+#     [Service]
+#     Environment=ANALYTICS_URL=https://<host>/analytics/
+handle /analytics* {
+	reverse_proxy 127.0.0.1:8090
+}

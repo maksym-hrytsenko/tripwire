@@ -84,7 +84,8 @@ class TaxService:
         result: ImportResult = import_csv(text)
         counts = {}
         duplicates = 0
-        for section, items in (("lots", result.lots), ("sales", result.sales), ("dividends", result.dividends)):
+        for section, items in (("lots", result.lots), ("sales", result.sales), ("dividends", result.dividends),
+                               ("splits", result.splits)):
             existing = {r.get("ref") for r in self.store.get(section, []) if r.get("ref")}
             fresh = [i for i in items if not i.ref or i.ref not in existing]
             duplicates += len(items) - len(fresh)

@@ -98,5 +98,19 @@ class ExemplarIndex:
                 best = Match(round(score, 3), exemplar)
         return best
 
+    def add(self, exemplars: list[Exemplar]) -> None:
+        """Live exemplars (urgent/learning.py) next to the study's; the same IDF, so scores stay comparable."""
+        have = {e.title for e in self.exemplars}
+        for e in exemplars:
+            if e.title not in have:
+                self.exemplars.append(e)
+                self._vectors.append(self.vector(e.title))
+                have.add(e.title)
+
+    def remove_title(self, title: str) -> None:
+        keep = [i for i, e in enumerate(self.exemplars) if e.title != title]
+        self.exemplars = [self.exemplars[i] for i in keep]
+        self._vectors = [self._vectors[i] for i in keep]
+
     def __len__(self) -> int:
         return len(self.exemplars)

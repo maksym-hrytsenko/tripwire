@@ -288,3 +288,117 @@ def test_bot_urgent_command(db, rules):
     assert "самі вони ніколи не змінюються" in run(bot.handle_command("/thresholds")).text
     help_text = run(bot.handle_command("/help")).text
     assert "митний шок" in help_text and "Без лімітів" in help_text and "{urgent_types}" not in help_text
+
+
+# --- macro data surprises -------------------------------------------------------------------------------------
+
+
+def test_macro_print_parsing_and_steps():
+    from tripwire.urgent.macro import parse_print, step_of
+
+    p = parse_print("BREAKING: US CPI YOY ACTUAL 3.6% (FORECAST 3.0%, PREVIOUS 2.9%) $MACRO")
+    assert (p.key, p.actual, p.forecast, p.previous) == ("US CPI YOY", 3.6, 3.0, 2.9)
+    j = parse_print("US INITIAL JOBLESS CLAIMS ACTUAL 189K (FORECAST 200K, PREVIOUS 203K ,REVISION 202K) $MACRO")
+    assert (j.actual, j.forecast) == (189_000, 200_000)
+    assert parse_print("US NONFARM PAYROLLS ACTUAL 119K (FORECAST -, PREVIOUS 22K)").forecast is None
+    assert parse_print("Fed's Barkin: inflation still too high") is None
+    assert step_of("3.1%") == 0.1 and step_of("189K") == 1000 and step_of("1.697M") == 1000 and step_of("54") == 1
+
+
+def test_only_extreme_macro_surprises_are_urgent():
+    flt = UrgentFilter.load()
+    big = flt.evaluate("US CPI YOY ACTUAL 3.6% (FORECAST 3.0%, PREVIOUS 2.9%) $MACRO",
+                       "US CPI YOY ACTUAL 3.6% (FORECAST 3.0%, PREVIOUS 2.9%) $MACRO", ["BTC", "ETH", "NVDA"])
+    assert big is not None and big.type.id == "macro_surprise" and big.can_be_urgent(75)
+    assert set(big.assets) == {"BTC", "ETH", "NVDA"} and "проти прогнозу 3.0%" in big.surprise
+    assert big.key == "macro_surprise:us cpi yoy"
+    usual = "US CPI YOY ACTUAL 3.1% (FORECAST 3.0%, PREVIOUS 2.9%) $MACRO"
+    small = flt.evaluate(usual, usual, ["BTC", "ETH", "NVDA"])
+    assert small is None or not small.can_be_urgent(75)
+    other = "GERMAN CPI YOY PRELIM ACTUAL 4.6% (FORECAST 2.7%, PREVIOUS 2.80%) $MACRO"  # not a watched release
+    signal = flt.evaluate(other, other, ["BTC"])
+    assert signal is None or signal.type.id != "macro_surprise"
+
+
+# --- level-2 exemplars from live feedback ---------------------------------------------------------------------
+
+
+def test_learning_proposes_movers_of_urgent_types_and_adds_them(db, rules):
+    from datetime import datetime, timezone
+
+    from conftest import run
+    from test_bot import controller
+    from tripwire.market.tracker import SCHEMA
+    from tripwire.urgent import learning
+
+    db.ensure_schema(SCHEMA)
+    now = datetime.now(timezone.utc).isoformat()
+
+    def reaction(item, title, asset, z):
+        db.execute("INSERT INTO reactions (item_id, event_type, source_id, title, event_time, asset_id, asset_label, "
+                   "provider, symbol, measure, win, due_at, status, z, move) VALUES (?, 'markets', 'fj', ?, ?, ?, ?, "
+                   "'binance', 'X', 'pct', '1h', ?, 'ok', ?, 2.5)", (item, title, now, asset, asset, now, z))
+
+    reaction("a", "Binance suspends all withdrawals after a $900M exploit", "BTC", -5.2)
+    reaction("b", "Bitcoin price analysis: what next for BTC", "BTC", 4.1)  # no urgent type
+    reaction("c", "Kraken halts withdrawals, cites insolvency at a lending partner", "ETH", 1.1)  # small move
+    flt = UrgentFilter.load()
+    found = learning.candidates(db, flt, ["BTC", "ETH", "NVDA"])
+    assert [c.item_id for c in found] == ["a"] and found[0].type in ("exchange_hack", "exchange_failure")
+    before = len(flt.index)
+    learning.add(db, flt, found[0])
+    assert len(flt.index) == before + 1 and learning.learned(db)[0]["title"].startswith("Binance suspends")
+    assert learning.candidates(db, flt, ["BTC", "ETH"]) == []  # already an exemplar
+    fresh = UrgentFilter.load()
+    assert learning.attach(db, fresh) == 1 and len(fresh.index) == before + 1  # survives a restart
+
+    bot, _ = controller(db, rules)
+    bot.urgent = fresh
+    listing = run(bot.handle_command("/urgent learn list"))
+    assert "Binance suspends" in listing.text
+    removed = run(bot.handle_command("/urgent learn remove 1"))
+    assert "Прибрано" in removed.text and learning.learned(db) == [] and len(fresh.index) == before
+
+
+# --- refutations ----------------------------------------------------------------------------------------------
+
+
+def test_denial_of_a_pushed_event_becomes_a_reply_once(db, rules, prefs):
+    from datetime import datetime, timedelta, timezone
+
+    from conftest import run
+    from tripwire.delivery.notifier import Notifier
+    from tripwire.models import Affects, Alert, RawItem, Severity
+    from tripwire.pipeline.gate import UrgentGate
+    from tripwire.pipeline.normalize import normalize
+
+    now = datetime.now(timezone.utc)
+
+    def item(title):
+        return normalize(RawItem(source_id="fj", source_name="FinancialJuice", title=title, url="https://t.me/x/1",
+                                 published_at=now), now)
+
+    gate = UrgentGate(db)
+    hack = item("Binance hacked: $400 million stolen from its hot wallet")
+    gate.admit(item_id=hack.id, key="exchange_hack:binance", event_type="urgent:exchange_hack", coins=["BTC"],
+               tokens=hack.tokens, line=hack.title, now=now, merge_window=timedelta(hours=6))
+    gate.attach_message(hack.id, 77, "🔴 …")
+    unrelated = item("Kremlin denies reports of talks with Kyiv")
+    assert gate.refuted_by(unrelated.title, unrelated.tokens, now) is None
+    plain = item("Binance hot wallet outflows continue")  # no denial
+    assert gate.refuted_by(plain.title, plain.tokens, now) is None
+    denial = item("Binance denies reports of a hack, says the hot wallet is safe and funds are SAFU")
+    record = gate.refuted_by(denial.title, denial.tokens, now + timedelta(minutes=20))
+    assert record is not None and record["message_id"] == 77
+    assert gate.refuted_by(denial.title, denial.tokens, now + timedelta(minutes=25)) is None  # one reply per push
+
+    sent = []
+
+    class Sender:
+        async def send_message(self, chat_id, text, *, silent=False, **kw):
+            sent.append((text, kw.get("reply_to"), silent))
+
+    notifier = Notifier(Sender(), 1, rules, lambda: prefs, db)
+    run(notifier.deliver([Alert(item=denial, score=0, severity=Severity.URGENT, topics=[], headline=denial.title,
+                                summary="", affects=Affects(), refutes=record)]))
+    assert sent and sent[0][1] == 77 and "Можливе спростування" in sent[0][0]

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import calendar
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -47,12 +49,20 @@ def parse_feed(info: SourceInfo, content: bytes, *, trust_dates: bool = True) ->
     return items
 
 
+# A CDN edge sometimes answers a feed that works with a stray 404 or 5xx (federalreserve.gov: about one request
+# in a hundred, single, never twice in a row). One retry past the edge cache, a moment later, hides that blip;
+# a feed that is really gone still fails on the retry and is reported.
+TRANSIENT = {404, 500, 502, 503, 504}
+RETRY_DELAY = 2.0
+
+
 class RssSource:
-    def __init__(self, info: SourceInfo, url: str, *, trust_dates: bool = True):
+    def __init__(self, info: SourceInfo, url: str, *, trust_dates: bool = True, retry_delay: float = RETRY_DELAY):
         self.info = info
         self.url = url
         # Some feeds carry wrong or very old dates; then the fetch time is used instead.
         self.trust_dates = trust_dates
+        self.retry_delay = retry_delay
 
     async def fetch(self, client: httpx.AsyncClient, state: SourceState) -> FetchResult:
         headers = {"Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.5"}
@@ -61,6 +71,9 @@ class RssSource:
         if state.last_modified:
             headers["If-Modified-Since"] = state.last_modified
         response = await client.get(self.url, headers=headers)
+        if response.status_code in TRANSIENT:
+            await asyncio.sleep(self.retry_delay)
+            response = await client.get(self.url, headers=headers, params={"_": str(int(time.time()))})
         if response.status_code == 304:
             return FetchResult(state=state, not_modified=True)
         response.raise_for_status()

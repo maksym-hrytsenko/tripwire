@@ -141,6 +141,15 @@ class Pipeline:
                 self.metrics.inc("items_stale")
                 decisions.append(Decision(item.id, item.title, "stale"))
                 continue
+            refuted = self.gate.refuted_by(item.title, item.tokens, now) if self.urgent is not None else None
+            if refuted is not None:
+                # A denial of an urgent event already pushed: a reply under that message, not a new event.
+                record(0, Severity.IMPORTANT)
+                self.metrics.inc("alerts_refutation")
+                decisions.append(Decision(item.id, item.title, "refutation", 0))
+                alerts.append(Alert(item=item, score=0, severity=Severity.URGENT, topics=[], headline=item.title,
+                                    summary="", affects=Affects(), refutes=refuted))
+                continue
             if result.kind is DedupKind.SAME_EVENT and self.db.cluster_notified(result.cluster_id):
                 record()
                 self.metrics.inc("items_same_event")
@@ -334,6 +343,8 @@ def urgent_reason(signal: "EventSignal") -> str:
     if signal.amount_usd >= 1e8:
         amount = signal.amount_usd
         parts.append(f"${amount / 1e9:.1f} млрд" if amount >= 1e9 else f"${amount / 1e6:.0f} млн")
+    if getattr(signal, "surprise", ""):
+        parts.append(signal.surprise)
     text = "Чому терміново: " + ", ".join(parts) + f" ({', '.join(signal.assets)})."
     if signal.type.why:
         text += " " + signal.type.why + " Це статистика минулого, не прогноз."

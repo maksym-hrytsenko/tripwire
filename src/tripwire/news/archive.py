@@ -52,6 +52,7 @@ class NewsRow:
     event_type: str
     portfolio: bool
     impact: str  # "yes" | "no" | "pending" | "" (not tracked)
+    more: int = 0  # other sources about the same event (its dedup cluster), not listed separately
 
 
 class NewsArchive:
@@ -90,10 +91,15 @@ class NewsArchive:
                          " AND ABS(z) >= ?)")
             params += [*self.windows, self.z_threshold]
         clause = " AND ".join(where)
-        total = self.db.query(f"SELECT COUNT(*) FROM items WHERE {clause}", tuple(params))[0][0]
+        # One row per event: the best-scored (then earliest) item of each dedup cluster that matches the filter;
+        # the other sources of the same event are only counted.
+        best = (f"WITH hits AS (SELECT * FROM items WHERE {clause}), ranked AS (SELECT *, ROW_NUMBER() OVER "
+                "(PARTITION BY cluster_id ORDER BY score DESC, published_at ASC) AS pos, COUNT(*) OVER "
+                "(PARTITION BY cluster_id) AS size FROM hits) ")
+        total = self.db.query(best + "SELECT COUNT(*) FROM ranked WHERE pos = 1", tuple(params))[0][0]
         rows = self.db.query(
-            "SELECT id, title, url, score, severity, published_at, source_name, source_id, topics, event_type, portfolio,"
-            f" ai_headline FROM items WHERE {clause} ORDER BY published_at DESC LIMIT ? OFFSET ?",
+            best + "SELECT id, title, url, score, severity, published_at, source_name, source_id, topics, event_type,"
+            " portfolio, ai_headline, size FROM ranked WHERE pos = 1 ORDER BY published_at DESC LIMIT ? OFFSET ?",
             (*params, limit, f.offset),
         )
         impact = self._impact({r["id"] for r in rows}) if reactions else {}
@@ -102,6 +108,7 @@ class NewsArchive:
             source=r["source_name"] or r["source_id"], published_at=datetime.fromisoformat(r["published_at"]),
             score=r["score"] or 0, severity=r["severity"] or "info", topics=json.loads(r["topics"] or "[]"),
             event_type=r["event_type"] or "", portfolio=bool(r["portfolio"]), impact=impact.get(r["id"], ""),
+            more=int(r["size"]) - 1,
         ) for r in rows], total
 
     def _impact(self, ids: set[str]) -> dict[str, str]:

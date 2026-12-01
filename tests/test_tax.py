@@ -275,3 +275,27 @@ def test_bot_tax_commands(db, rules, tmp_path, service):
     assert "Продажів не було" in report
     help_text = run(bot.handle_command("/taxhelp")).text
     assert "3 роки" in help_text and "не є податковою порадою" in help_text and "консультантом" in help_text
+
+
+def test_trading212_csv_split_rows_become_a_split_and_keep_purchase_dates():
+    from datetime import date
+    from decimal import Decimal as D
+
+    from tripwire.tax import czech
+    from tripwire.tax.importers import import_csv, split_ratio
+
+    csv_text = (
+        "Action,Time,ISIN,Ticker,Name,No. of shares,Price / share,Currency (Price / share),Exchange rate,Total,"
+        "Currency (Total),ID\n"
+        "Market buy,2025-01-10 15:00:00,US0000000001,XYZ,Example Corp,2.5,100,USD,1,250,USD,EOF1\n"
+        "Stock split close,2026-03-01 07:00:00,US0000000001,XYZ,Example Corp,2.5,100,USD,1,0,USD,\n"
+        "Stock split open,2026-03-01 07:00:00,US0000000001,XYZ,Example Corp,10,25,USD,1,0,USD,\n"
+    )
+    result = import_csv(csv_text)
+    assert not result.errors and not result.skipped
+    assert [(s.ticker, s.day, s.ratio) for s in result.splits] == [("XYZ", date(2026, 3, 1), D("4"))]
+    _, open_lots = czech.replay(result.lots, [], lambda c, d: D(1), result.splits)
+    lot = open_lots["XYZ"][0]
+    assert lot.remaining == D("10") and lot.lot.acquired == date(2025, 1, 10)
+    assert split_ratio(D("3.999998"), D("1")) == D("4") and split_ratio(D("1"), D("10")) == D("0.1")
+    assert split_ratio(D("3"), D("2")) == D("1.5")

@@ -33,7 +33,7 @@ def parse_file(data: bytes, filename: str = "") -> ImportBatch:
     except ValueError as exc:
         raise UnknownFormat(str(exc)) from None
     batch = ImportBatch(broker=result.broker, source=SOURCES.get(result.broker, "generic-csv"),
-                        lots=result.lots, sales=result.sales, dividends=result.dividends,
+                        lots=result.lots, sales=result.sales, dividends=result.dividends, splits=result.splits,
                         names=dict(result.names), skipped=dict(result.skipped), problems=list(result.errors))
     days = [l.acquired for l in result.lots] + [s.sold for s in result.sales] + [d.paid for d in result.dividends]
     if days:

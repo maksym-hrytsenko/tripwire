@@ -118,6 +118,7 @@ class EventSignal:
     reasons: list[str] = field(default_factory=list)
     similarity: float = 0.0  # level 2: cosine similarity to the nearest headline that moved prices
     exemplar: str = ""  # that headline
+    surprise: str = ""  # macro_surprise: "US CPI YOY: 3.6% проти прогнозу 3.0% (…)"
 
     def can_be_urgent(self, threshold: int) -> bool:
         """Urgent only for types that moved prices in the study, above the threshold, for a watched asset."""

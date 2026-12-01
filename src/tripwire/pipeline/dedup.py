@@ -27,6 +27,7 @@ class _Entry:
     source_id: str
     tokens: frozenset[str]
     seen_at: datetime
+    text: frozenset[str] = frozenset()  # title + the start of the summary
 
 
 @dataclass
@@ -49,6 +50,16 @@ def similarity(a: frozenset[str], b: frozenset[str]) -> float:
     return max(jaccard, overlap * 0.85)
 
 
+GRAY_ZONE = 0.3  # titles this similar (but below the threshold) are compared with the start of the text too
+TEXT_CHARS = 400
+
+
+def _text_tokens(item: NewsItem) -> frozenset[str]:
+    from .normalize import title_tokens
+
+    return title_tokens(f"{item.title} {item.summary[:TEXT_CHARS]}") if item.summary else item.tokens
+
+
 class Deduplicator:
     def __init__(self, window: timedelta = timedelta(hours=12), threshold: float = 0.55, max_entries: int = 20000):
         self.window = window
@@ -59,8 +70,9 @@ class Deduplicator:
     def __len__(self) -> int:
         return len(self._entries)
 
-    def remember(self, item_id: str, cluster_id: str, source_id: str, tokens: frozenset[str], seen_at: datetime) -> None:
-        self._entries.append(_Entry(item_id, cluster_id, source_id, tokens, seen_at))
+    def remember(self, item_id: str, cluster_id: str, source_id: str, tokens: frozenset[str], seen_at: datetime,
+                 text: frozenset[str] = frozenset()) -> None:
+        self._entries.append(_Entry(item_id, cluster_id, source_id, tokens, seen_at, text or tokens))
         self._ids[item_id] = cluster_id
 
     def _expire(self, now: datetime) -> None:
@@ -78,16 +90,20 @@ class Deduplicator:
 
         best: _Entry | None = None
         best_score = 0.0
+        text = _text_tokens(item)
         for entry in reversed(self._entries):
             score = similarity(item.tokens, entry.tokens)
+            if GRAY_ZONE <= score < self.threshold and len(text) > len(item.tokens) and len(entry.text) > len(entry.tokens):
+                # a rewrite with another headline: the first sentences tell the same story (both have a text)
+                score = max(score, similarity(text, entry.text) * 0.95)
             if score > best_score:
                 best, best_score = entry, score
 
         if best is not None and best_score >= self.threshold:
             cluster_id = best.cluster_id
-            self.remember(item.id, cluster_id, item.source_id, item.tokens, item.fetched_at)
+            self.remember(item.id, cluster_id, item.source_id, item.tokens, item.fetched_at, text)
             sources = {e.source_id for e in self._entries if e.cluster_id == cluster_id}
             return DedupResult(DedupKind.SAME_EVENT, cluster_id, sources, best_score)
 
-        self.remember(item.id, item.id, item.source_id, item.tokens, item.fetched_at)
+        self.remember(item.id, item.id, item.source_id, item.tokens, item.fetched_at, text)
         return DedupResult(DedupKind.NEW, item.id, {item.source_id})

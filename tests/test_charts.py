@@ -132,3 +132,13 @@ def test_bot_chart_commands(db, rules, charts):
     assert "вимкнено" in run(bot.handle_command("/chart off")).text
     summary = run(bot.handle_command("/summary")).text
     assert "AAPL: 2 шт." in summary and "%" in summary
+
+
+def test_target_crossings_notify_once_per_crossing(charts):
+    charts.set_targets("XYZ", [100, 120])
+    assert charts.target_crossings("XYZ", 110) == []  # the first check only remembers the sides
+    assert charts.target_crossings("XYZ", 112) == []
+    assert charts.target_crossings("XYZ", 121.5) == [(120, "up")]
+    assert charts.target_crossings("XYZ", 125) == []  # still above: no repeat
+    assert charts.target_crossings("XYZ", 95) == [(100, "down"), (120, "down")]
+    assert charts.all_targets() == {"XYZ": [100, 120]}

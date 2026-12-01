@@ -43,10 +43,28 @@ systemctl enable --quiet tripwire
 systemctl restart tripwire
 sleep 8
 
-if systemctl is-active --quiet tripwire && as_bot ".venv/bin/tripwire healthcheck"; then
-    echo "==> Deployed $(as_bot 'git describe --tags --always') - bot is running and healthy"
-else
+if ! (systemctl is-active --quiet tripwire && as_bot ".venv/bin/tripwire healthcheck"); then
     echo "!!! Tripwire is NOT healthy. Last log lines:"
     journalctl -u tripwire -n 30 --no-pager
     exit 1
 fi
+
+echo "==> Analytics page and its 10-minute update"
+for unit in tripwire-analytics.service tripwire-analytics-update.service tripwire-analytics-update.timer; do
+    cp "$APP_DIR/deploy/$unit" "/etc/systemd/system/$unit"
+done
+systemctl daemon-reload
+systemctl enable --quiet tripwire-analytics tripwire-analytics-update.timer
+systemctl restart tripwire-analytics
+systemctl start tripwire-analytics-update.timer
+if [ ! -f "$APP_DIR/data/analytics.db" ]; then
+    echo "(no data/analytics.db yet: build it with python -m analytics.build and copy it, docs/ANALYTICS.md)"
+fi
+sleep 3
+if ! curl -sf -o /dev/null http://127.0.0.1:8090/analytics/api/health; then
+    echo "!!! Analytics page is NOT healthy (stale data or not running):"
+    curl -s http://127.0.0.1:8090/analytics/api/health || true
+    journalctl -u tripwire-analytics -u tripwire-analytics-update -n 20 --no-pager
+    exit 1
+fi
+echo "==> Deployed $(as_bot 'git describe --tags --always') - bot and analytics are running and healthy"

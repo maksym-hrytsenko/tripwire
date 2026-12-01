@@ -98,8 +98,14 @@ class BrokerCommands:
         except Exception as exc:
             log.warning("document download failed", extra={"error": type(exc).__name__})
             return Reply(texts.IMPORT_DOWNLOAD_FAILED)
+        return self.stage_reply(content, document.get("file_name") or "file")
+
+    def stage_reply(self, content: bytes, file_name: str, head: str = ""):
+        """A file from Telegram or from the reports mailbox: the preview and the confirm buttons."""
+        from .handlers import Reply
+
         try:
-            preview = self.importer.stage(content, document.get("file_name") or "file")
+            preview = self.importer.stage(content, file_name)
         except UnknownFormat as exc:
             return Reply(texts.IMPORT_UNKNOWN.format(reason=esc(str(exc))))
         except Exception:
@@ -110,7 +116,7 @@ class BrokerCommands:
             keyboard = [[("✅ Записати", f"imp:ok:{preview.pending_id}"), ("✖️ Скасувати", f"imp:no:{preview.pending_id}")]]
         else:
             self.importer.cancel(preview.pending_id)
-        return Reply(format_preview(preview), keyboard)
+        return Reply(head + format_preview(preview), keyboard)
 
     def import_callback(self, action: str, pending_id: str):
         from .handlers import Reply

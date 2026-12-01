@@ -55,6 +55,7 @@ class TelegramClient:
         silent: bool = False,
         reply_markup: dict | None = None,
         preview: bool = False,
+        reply_to: int | None = None,
     ) -> dict:
         payload: dict[str, Any] = {
             "chat_id": chat_id,
@@ -65,6 +66,8 @@ class TelegramClient:
         }
         if reply_markup:
             payload["reply_markup"] = reply_markup
+        if reply_to:
+            payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
         return await self.call("sendMessage", payload)
 
     async def edit_message(self, chat_id: int, message_id: int, text: str, reply_markup: dict | None = None) -> Any:

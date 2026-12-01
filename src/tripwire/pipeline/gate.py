@@ -14,6 +14,8 @@ The state lives in the kv table ("urgent_gate") and survives restarts.
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -90,6 +92,24 @@ class UrgentGate:
                 return record  # a burst: "20% on the EU", "34% on China"... minutes after "reciprocal tariffs"
         return None
 
+    def refuted_by(self, title: str, tokens: frozenset[str], now: datetime) -> dict[str, Any] | None:
+        """The urgent push (last two days) a denial is about, once per push; None for anything else."""
+        if not DENIAL.search(title):
+            return None
+        words = tokens - DENIAL_WORDS
+        sent = self._load(now)
+        for record in reversed(sent):
+            if not record.get("message_id") or record.get("refuted") or \
+                    now - datetime.fromisoformat(record["at"]) > REFUTE_KEEP:
+                continue
+            theirs = frozenset(record["tokens"]) - DENIAL_WORDS
+            common = len(words & theirs)
+            if common >= 2 and common / max(1, min(len(words), len(theirs))) >= 0.3:
+                record["refuted"] = True
+                self._save(sent)
+                return record
+        return None
+
     def merge_if_related(self, *, key: str, event_type: str, coins: list[str], tokens: frozenset[str], line: str,
                          now: datetime, merge_window: timedelta) -> dict[str, Any] | None:
         """A weaker item about an event already pushed (follow-up, confirmation): one more line, no push."""
@@ -100,12 +120,12 @@ class UrgentGate:
             self._save(sent)
         return record
 
-    def attach_message(self, item_id: str, message_id: int | None, text: str) -> None:
-        """Called after delivery: the message a later related item will be merged into."""
+    def attach_message(self, item_id: str, message_id: int | None, text: str, markup: dict | None = None) -> None:
+        """Called after delivery: the message a later related item will be merged into (with its buttons)."""
         sent = self.db.get_json(KEY, [])
         for record in sent:
             if record["item_id"] == item_id:
-                record["message_id"], record["text"] = message_id, text
+                record["message_id"], record["text"], record["markup"] = message_id, text, markup
         self._save(sent)
 
     def relate(self, item_id: str, line: str) -> dict[str, Any] | None:
@@ -124,6 +144,16 @@ class UrgentGate:
 
     def count_today(self, now: datetime) -> int:
         return sum(1 for r in self._load(now) if now - datetime.fromisoformat(r["at"]) < timedelta(hours=24))
+
+
+# A report that an event did not happen ("denies", "false report", "fake"): its words are not about the event.
+DENIAL = re.compile(r"\b(den(y|ies|ied|ying)|refut\w*|rebut\w*|debunk\w*|baseless|untrue|not true|fake (news|report)|"
+                    r"false (report|claim|rumou?r|news|alarm)|no (truth|basis) (to|in)|dismiss(es|ed)? (\w+ ){0,2}"
+                    r"(report|claim|rumou?r)s?|retract\w*|walks? back|fabricat\w*|спросто\w*)\b", re.IGNORECASE)
+DENIAL_WORDS = frozenset({"deny", "denies", "denied", "denying", "refutes", "refuted", "report", "reports", "false",
+                          "fake", "news", "claim", "claims", "rumor", "rumors", "rumour", "rumours", "true", "untrue",
+                          "baseless", "dismisses", "dismissed"})
+REFUTE_KEEP = timedelta(days=2)
 
 
 def _same_entity(a: str, b: str) -> bool:

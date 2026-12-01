@@ -251,3 +251,38 @@ def test_bot_portfolio_commands(db, rules, tmp_path):
     assert bot.portfolio.portfolio().get("AAPL") is None
     assert "⚠️" in run(bot.handle_command("/portfolio add $$$")).text
     assert "⚠️" in run(bot.handle_command("/etf AAPL")).text
+
+
+def test_etf_holdings_from_xlsx_and_sec_nport():
+    import io
+    import zipfile
+
+    from tripwire.portfolio.etf import name_key, parse_holdings_rows, parse_nport, read_xlsx
+
+    sheet = ('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+             '<row r="1"><c r="A1" t="s"><v>0</v></c></row>'
+             '<row r="3"><c r="A3" t="s"><v>1</v></c><c r="B3" t="s"><v>2</v></c><c r="D3" t="s"><v>3</v></c></row>'
+             '<row r="4"><c r="A4" t="inlineStr"><is><t>Example Corp</t></is></c><c r="B4" t="s"><v>4</v></c>'
+             '<c r="D4"><v>7.25</v></c></row>'
+             '<row r="5"><c r="A5" t="inlineStr"><is><t>Other Inc</t></is></c><c r="B5" t="s"><v>5</v></c>'
+             '<c r="D5"><v>3.5</v></c></row></sheetData></worksheet>')
+    shared = ('<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+              + "".join(f"<si><t>{t}</t></si>" for t in ("Fund: EXAMPLE", "Name", "Ticker", "Weight", "EXC", "OTH"))
+              + "</sst>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("xl/worksheets/sheet1.xml", sheet)
+        zf.writestr("xl/sharedStrings.xml", shared)
+    rows = read_xlsx(buf.getvalue())
+    assert ["Name", "Ticker", "", "Weight"] in rows
+    assert [(c.ticker, c.weight) for c in parse_holdings_rows(rows)] == [("EXC", 7.25), ("OTH", 3.5)]
+
+    xml = b"""<?xml version="1.0"?><edgarSubmission xmlns="http://www.sec.gov/edgar/nport"><formData><invstOrSecs>
+      <invstOrSec><name>Example Corp/The</name><title>EXAMPLE CORP</title><pctVal>6.5</pctVal><assetCat>EC</assetCat></invstOrSec>
+      <invstOrSec><name>Treasury Bill</name><title>US TBILL</title><pctVal>2.0</pctVal><assetCat>DBT</assetCat></invstOrSec>
+      <invstOrSec><name>Other Holdings Inc</name><title>OTHER HOLDINGS INC</title><pctVal>1.2</pctVal><assetCat>EC</assetCat></invstOrSec>
+    </invstOrSecs></formData></edgarSubmission>"""
+    tickers = {name_key("EXAMPLE CORP"): "EXC", name_key("Other Holdings, Inc."): "OTH"}
+    got = parse_nport(xml, tickers)
+    assert [(c.ticker, c.name, c.weight) for c in got] == [("EXC", "Example Corp/The", 6.5),
+                                                           ("OTH", "Other Holdings Inc", 1.2)]

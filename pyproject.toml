@@ -32,4 +32,5 @@ tripwire = ["prompts/*.md", "data/*.toml", "data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # analysis/ and analytics/ live next to src/
 filterwarnings = ["error"]

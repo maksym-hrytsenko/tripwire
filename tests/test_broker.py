@@ -278,3 +278,55 @@ def test_bot_preview_confirm_and_owner_only(db, rules, importer):
     run(bot.handle_command("/reminders 5 9 08:30"))
     assert (bot.prefs.current.report_reminder_day, bot.prefs.current.report_reminder_time) == (5, "08:30")
     assert "statement.pdf" in run(bot.handle_command("/files")).text
+
+
+# --- reports mailbox (IMAP) -----------------------------------------------------------------------------------
+
+
+def test_mailbox_stages_attachments_of_allowed_senders_only():
+    from email.message import EmailMessage
+
+    from tripwire.broker.mailbox import Mailbox, allowed
+
+    def letter(sender, name, data):
+        msg = EmailMessage()
+        msg["From"], msg["Subject"] = sender, "Monthly statement"
+        msg.set_content("See attached.")
+        msg.add_attachment(data, maintype="text", subtype="csv", filename=name)
+        return msg.as_bytes()
+
+    letters = {b"1": letter("Trading 212 <noreply@trading212.com>", "export.csv", b"Action,Time\n"),
+               b"2": letter("Someone <x@example.org>", "invoice.pdf", b"%PDF-1.4"),
+               b"3": letter("reports@mail.trading212.com", "notes.txt", b"plain")}
+    seen = []
+
+    class FakeImap:
+        def __init__(self, host, port):
+            assert (host, port) == ("imap.example.org", 993)
+
+        def login(self, user, password):
+            assert password == "app-password"
+
+        def select(self, folder):
+            return "OK", [b"3"]
+
+        def uid(self, command, *args):
+            if command == "SEARCH":
+                return "OK", [b"1 2 3"]
+            if command == "FETCH":
+                assert args[1] == "(BODY.PEEK[])"
+                return "OK", [(b"1 (BODY[] {10}", letters[args[0]]), b")"]
+            if command == "STORE":
+                seen.append(args[0])
+                return "OK", []
+
+        def logout(self):
+            pass
+
+    box = Mailbox("imap.example.org", "reports@example.org", "app-password", senders=["trading212.com"],
+                  connect=FakeImap)
+    reports = box.fetch()
+    assert [(r.uid, r.name, r.data) for r in reports] == [("1", "export.csv", b"Action,Time\n")]
+    box.mark_read({r.uid for r in reports})
+    assert seen == ["1"]  # the other letters stay unread
+    assert allowed("a@trading212.com", ["trading212.com"]) and not allowed("a@trading212.com.evil.io", ["trading212.com"])

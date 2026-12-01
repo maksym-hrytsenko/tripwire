@@ -1,0 +1,24 @@
+# The analytics page (analytics/server.py) behind Caddy: owner only, public prices and news only.
+[Unit]
+Description=Tripwire analytics page
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bot
+Group=bot
+WorkingDirectory=/home/bot/tripwire
+EnvironmentFile=/home/bot/tripwire/.env
+ExecStart=/home/bot/tripwire/.venv/bin/python -m analytics.server
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ReadWritePaths=/home/bot/tripwire/data
+MemoryMax=150M
+
+[Install]
+WantedBy=multi-user.target
