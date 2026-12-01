@@ -4,7 +4,7 @@
 
 ## Вибірковий набір (за замовчуванням)
 
-Увімкнено лише джерела, які пишуть рідко й по суті: Білий дім (Presidential Actions), ФРС, ЄЦБ, USTR, OFAC, SEC, MarketWatch Bulletins, Telegram `@financialjuice` і `@nbu_ua`. Для термінових криптоподій ([CRYPTO_URGENT.md](CRYPTO_URGENT.md)) додано CoinDesk, The Block, Cointelegraph і Telegram `@wublockchainenglish`: вони пишуть часто, але самі по собі нічого не надсилають, лише дають класифікатору шанс побачити злам, крах біржі чи рішення SEC за хвилини. Менше новин означає менше викликів ШІ. Решта джерел з таблиць нижче лишається в `config/sources.toml` з рядком `enabled = false`: видаліть його, щоб увімкнути джерело.
+Увімкнено лише джерела, які пишуть рідко й по суті: Білий дім (Presidential Actions), ФРС, ЄЦБ, USTR, OFAC, SEC, MarketWatch Bulletins, Telegram `@financialjuice` і `@nbu_ua`. Для термінових подій ([URGENT_STUDY.md](URGENT_STUDY.md)) додано CoinDesk, The Block, Cointelegraph і Telegram `@wublockchainenglish`: вони пишуть часто, але самі по собі нічого не надсилають, лише дають фільтру шанс побачити злам чи крах біржі за хвилини. Архіви `@financialjuice` і `@wublockchainenglish` (t.me/s) також є основою зворотного аналізу й бектесту. Менше новин означає менше викликів ШІ. Решта джерел з таблиць нижче лишається в `config/sources.toml` з рядком `enabled = false`: видаліть його, щоб увімкнути джерело.
 
 ## Висновок
 
