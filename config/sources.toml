@@ -75,7 +75,6 @@ group = "official"
 
 [[source]]
 id = "sec_press"
-enabled = false
 name = "SEC"
 kind = "rss"
 url = "https://www.sec.gov/news/pressreleases.rss"
@@ -226,6 +225,51 @@ name = "FinancialJuice (Telegram)"
 kind = "telegram_web"
 channel = "financialjuice"
 interval = 20
+weight = 1.0
+
+# --- Crypto: the only news that can be urgent (docs/CRYPTO_URGENT.md) -------------
+
+[[source]]
+id = "coindesk"
+name = "CoinDesk"
+kind = "rss"
+url = "https://www.coindesk.com/arc/outboundfeeds/rss/"
+interval = 60
+group = "crypto"
+
+[[source]]
+id = "theblock"
+name = "The Block"
+kind = "rss"
+url = "https://www.theblock.co/rss.xml"
+interval = 60
+group = "crypto"
+
+[[source]]
+id = "cointelegraph"
+name = "Cointelegraph"
+kind = "rss"
+url = "https://cointelegraph.com/rss"
+interval = 90
+weight = 0.9
+group = "crypto"
+
+[[source]]
+id = "decrypt"
+enabled = false
+name = "Decrypt"
+kind = "rss"
+url = "https://decrypt.co/feed"
+interval = 120
+weight = 0.9
+group = "crypto"
+
+[[source]]
+id = "tg_wublockchain"
+name = "Wu Blockchain (Telegram)"
+kind = "telegram_web"
+channel = "wublockchainenglish"
+interval = 30
 weight = 1.0
 
 # Template for more channels:

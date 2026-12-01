@@ -7,9 +7,23 @@ topics_disabled = []        # e.g. ["crypto", "corporate"]; ids are listed in do
 sources_disabled = []       # source ids from config/sources.toml
 
 [alerts]
-urgent_threshold = 80       # score >= this: urgent, with sound
-important_threshold = 55    # score >= this: important, silent
-min_severity = "urgent"     # only urgent news are pushed; the rest is archived and shown by /news
+# General news are never pushed by themselves any more: these thresholds only sort the archive (/news).
+urgent_threshold = 80       # score >= this: 🔴 in the archive
+important_threshold = 55    # score >= this: 🟠 in the archive
+min_severity = "urgent"
+
+[crypto]
+# The only news pushed by themselves: events that historically moved these coins at once and strongly
+# (docs/CRYPTO_URGENT.md). Change in the bot: /crypto.
+enabled = true
+coins = ["BTC", "ETH"]
+urgent_threshold = 80       # crypto event score >= this: 🔴 urgent, with sound
+
+[urgent_limits]
+# Hard limits for every urgent push (crypto and portfolio together).
+daily = 2                   # at most this many per rolling 24 hours; the rest stays in /news as 🟠
+min_interval_minutes = 120  # at least this long between two pushes
+merge_hours = 6             # another source about the same event within this time edits the first message
 
 [quiet_hours]
 enabled = true
@@ -22,7 +36,13 @@ urgent = "sound"            # urgent alerts during quiet hours: sound | silent |
 # lowest pushed level and quiet hours, independent of the general ones above.
 urgent_threshold = 75
 important_threshold = 40
-min_severity = "urgent"     # portfolio news: also only urgent are pushed (/news portfolio for the rest)
+min_severity = "urgent"
+# Portfolio news are pushed only for a catastrophe (bankruptcy, fraud, trading halt, delisting…) at a direct
+# holding of at least push_min_weight % with a portfolio score >= push_threshold (a catastrophe adds 15);
+# the rest: /news portfolio.
+push_enabled = true
+push_threshold = 90
+push_min_weight = 10.0
 quiet_enabled = true
 quiet_start = "22:00"
 quiet_end = "08:00"

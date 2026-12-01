@@ -1,6 +1,6 @@
 PY ?= .venv/bin/python
 
-.PHONY: venv test simulate simulate-market tax-demo check-sources run run-sim docker
+.PHONY: venv test simulate simulate-urgent simulate-market crypto-backtest tax-demo check-sources run run-sim docker
 
 venv:
 	python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
@@ -10,6 +10,12 @@ test:
 
 simulate:
 	$(PY) -m tripwire simulate --strict
+
+simulate-urgent:
+	$(PY) -m tripwire simulate-urgent --strict
+
+crypto-backtest:
+	$(PY) -m tripwire crypto-research analyze && $(PY) -m tripwire crypto-research backtest
 
 simulate-market:
 	$(PY) -m tripwire simulate-market

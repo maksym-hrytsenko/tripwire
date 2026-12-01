@@ -30,7 +30,7 @@
     "title": "BREAKING: Trump fires Federal Reserve Chair, names interim successor",
     "summary": "The President said he has removed the chair of the Federal Reserve and will nominate a replacement; Treasury yields and the dollar swung sharply.",
     "url": "https://example.com/sim/fed-chair-fired",
-    "expect": "urgent"
+    "expect": "important"
   },
   {
     "id": "sim-fomc",
@@ -67,7 +67,7 @@
     "title": "National Bank of Ukraine raises key policy rate to 17%, tightens hryvnia FX rules",
     "summary": "The NBU unexpectedly hiked its discount rate and changed rules for the hryvnia exchange rate.",
     "url": "https://example.com/sim/nbu-rate",
-    "expect": "urgent"
+    "expect": "important"
   },
   {
     "id": "sim-cpi",
@@ -111,7 +111,7 @@
     "title": "Missile strikes hit Strait of Hormuz shipping as Iran closes the strait",
     "summary": "Oil prices surged after strikes on tankers and Iran's announcement that it is closing the Strait of Hormuz.",
     "url": "https://example.com/sim/hormuz",
-    "expect": "urgent"
+    "expect": "important"
   },
   {
     "id": "sim-merger",
@@ -133,7 +133,7 @@
     "title": "Trading halted on NYSE after market-wide circuit breaker triggered as S&P 500 plunges 7%",
     "summary": "Level 1 circuit breaker halted trading for 15 minutes.",
     "url": "https://example.com/sim/halt",
-    "expect": "urgent"
+    "expect": "important"
   },
   {
     "id": "sim-btc",
@@ -199,7 +199,7 @@
     "title": "US Treasury Secretary resigns unexpectedly",
     "summary": "The resignation takes effect immediately; a deputy will serve as acting secretary.",
     "url": "https://example.com/sim/treasury-resign",
-    "expect": "urgent"
+    "expect": "important"
   },
   {
     "id": "sim-pf-guidance",
@@ -235,6 +235,57 @@
     "title": "Microsoft declares quarterly dividend of $0.91 per share",
     "summary": "The board declared a regular quarterly dividend.",
     "url": "https://example.com/sim/msft-dividend",
+    "expect": "info"
+  },
+  {
+    "id": "sim-crypto-failure",
+    "source_id": "coindesk",
+    "source_name": "CoinDesk",
+    "title": "BREAKING: Binance halts all withdrawals as the exchange faces insolvency",
+    "summary": "The exchange said it paused all customer withdrawals while it assesses its liquidity position.",
+    "expect": "urgent",
+    "market": {
+      "BTC": -6.0,
+      "ETH": -8.0
+    }
+  },
+  {
+    "id": "sim-crypto-failure-dup",
+    "source_id": "theblock",
+    "source_name": "The Block",
+    "title": "Binance halts all withdrawals, exchange faces insolvency",
+    "expect": "duplicate"
+  },
+  {
+    "id": "sim-crypto-hack",
+    "source_id": "tg_wublockchain",
+    "source_name": "Wu Blockchain (Telegram)",
+    "title": "Bybit exchange hacked: $1.5 billion in ETH stolen from its cold wallet",
+    "expect": "urgent",
+    "market": {
+      "ETH": -4.0,
+      "BTC": -2.0
+    }
+  },
+  {
+    "id": "sim-crypto-small-hack",
+    "source_id": "cointelegraph",
+    "source_name": "Cointelegraph",
+    "title": "DeFi lending protocol exploited for $12 million",
+    "expect": "info"
+  },
+  {
+    "id": "sim-crypto-move",
+    "source_id": "coindesk",
+    "source_name": "CoinDesk",
+    "title": "Bitcoin slides 3% as liquidations top $400 million",
+    "expect": "info"
+  },
+  {
+    "id": "sim-crypto-buy",
+    "source_id": "theblock",
+    "source_name": "The Block",
+    "title": "Strategy buys another 10,000 bitcoin for $900 million",
     "expect": "info"
   }
 ]

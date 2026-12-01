@@ -40,14 +40,17 @@ def test_app_processes_simulated_news(tmp_path, monkeypatch):
         await app.tg_http.aclose()
 
     run(go())
-    # only urgent news arrive by themselves, all with sound; the portfolio news (Microsoft inside the ETF of
-    # config/portfolio.example.toml, Apple guidance, Alphabet 8-K) are "important" and wait in the archive
-    assert len(sender.sent) == 8
+    # Only urgent crypto events arrive by themselves, with sound, and the hard limits apply: the scenarios all
+    # arrive at once, so the first one is sent and the rest stay in the archive (minimum interval). General and
+    # portfolio news (Microsoft inside the ETF, Apple guidance, Alphabet 8-K) are "important" and archived too.
+    assert len(sender.sent) == 1
     assert all(not silent for _, silent in sender.sent)
+    assert "🎯 Чому терміново" in sender.sent[0][0]
     archived = app.db.query("SELECT COUNT(*) FROM items WHERE portfolio = 1 AND notified_at IS NULL")[0][0]
     assert archived >= 3
     assert app.market.tracker.pending_count() > 0
     ok, details = app.health_status()
     assert details["db"] is True and details["source_last_ok_seconds"] is not None
-    assert "tripwire_alerts_urgent_total 8" in app.metrics.render()
+    metrics = app.metrics.render()
+    assert "tripwire_alerts_urgent_total" in metrics and "tripwire_urgent_rate_limited_total" in metrics
     app.db.close()

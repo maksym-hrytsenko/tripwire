@@ -17,11 +17,15 @@ NOW = datetime.now(timezone.utc)
 
 
 def fill(db, rules, prefs):
-    """Three scored items: urgent tariffs (pushed), important ECB, info earnings; one is 30 hours old."""
-    pipeline = Pipeline(db, rules, lambda: prefs)
+    """Scored items: a crypto event (pushed), tariffs and ECB (important), info earnings; one is 30 hours old."""
+    from tripwire.crypto.events import CryptoClassifier
+
+    prefs.crypto_urgent_threshold = 75
+    pipeline = Pipeline(db, rules, lambda: prefs, crypto=CryptoClassifier.load())
     items = [
-        raw("Presidential Proclamation imposing a 25% tariff on all imports from the European Union",
-            "Effective immediately.", source="wh", official=True, weight=1.3),
+        raw("BREAKING: Kraken halts all withdrawals and files for bankruptcy", source="coindesk"),
+        raw("National Bank of Ukraine raises key policy rate to 17%, tightens hryvnia FX rules", source="tg_nbu",
+            official=True, weight=1.3),
         raw("Monetary policy decisions", "The Governing Council decided to keep the three key ECB interest rates "
             "unchanged.", source="ecb", official=True, weight=1.3),
         raw("Regional furniture retailer beats quarterly earnings estimates", source="mw",
@@ -42,14 +46,16 @@ def test_only_urgent_is_pushed_and_everything_is_archived(db, rules, prefs):
     assert {d.outcome for d in decisions} == {"alert", "below_threshold"}
     archive = NewsArchive(db)
     rows, total = archive.query(NewsFilter(level="a"), list(rules.topics))
-    assert total == 3 and rows[0].published_at >= rows[-1].published_at
+    assert total == 4 and rows[0].published_at >= rows[-1].published_at
+    tariff = next(r for r in rows if r.title.startswith("National Bank"))
+    assert tariff.severity == "important"  # general news are never urgent
     ecb = next(r for r in rows if r.title == "Monetary policy decisions")
     assert ecb.severity == "important" and ecb.topics and ecb.source == "Ecb"
     assert archive.query(NewsFilter(level="u"), list(rules.topics))[1] == 1
-    assert archive.query(NewsFilter(level="a", period="w"), list(rules.topics))[1] == 4  # includes the 30 h old one
+    assert archive.query(NewsFilter(level="a", period="w"), list(rules.topics))[1] == 5  # includes the 30 h old one
     topic = list(rules.topics).index("central_banks")
     assert {r.title for r in archive.query(NewsFilter(level="a", topic=topic), list(rules.topics))[0]} == {
-        "Monetary policy decisions"}
+        "Monetary policy decisions", "National Bank of Ukraine raises key policy rate to 17%, tightens hryvnia FX rules"}
 
 
 def test_impact_filter_and_badges(db, rules, prefs):
@@ -134,13 +140,13 @@ def test_bot_news_pages_filters_and_translate(db, rules, prefs):
     bot, tg = controller(db, rules)
     bot.news = NewsArchive(db)
     reply = run(bot.handle_command("/news week all"))
-    assert "1–4 з 4" in reply.text and "🔴" in reply.text and "🟠" in reply.text
+    assert "1–5 з 5" in reply.text and "🔴" in reply.text and "🟠" in reply.text
     keyboard = reply.markup()["inline_keyboard"]
-    assert [b["text"] for b in keyboard[0]] == ["🌐 1", "🌐 2", "🌐 3", "🌐 4"]
+    assert [b["text"] for b in keyboard[0]] == ["🌐 1", "🌐 2", "🌐 3", "🌐 4", "🌐 5"]
     assert all(len(b["callback_data"].encode()) <= 64 for row in keyboard for b in row)
 
     page = bot.handle_callback_data(NewsFilter(level="a").encode())
-    assert "з 3" in page.text
+    assert "з 4" in page.text
     topics = bot.handle_callback_data(NewsFilter(level="a").encode("nt"))
     assert "Виберіть тему" in topics.text and len(topics.keyboard) == len(rules.topics) + 1
     assert "Нічого не знайдено" in run(bot.handle_command("/news today portfolio")).text
@@ -154,5 +160,6 @@ def test_bot_news_pages_filters_and_translate(db, rules, prefs):
     assert tg.sent[-1][1].startswith("🌐 <b>Заголовок</b>")
     assert tg.sent[-1][2]["inline_keyboard"][0][0]["callback_data"].startswith("trf:")
     assert "лише 🔴 термінові" in run(bot.handle_command("/level important")).text
+    assert "криптоподії" in run(bot.handle_command("/level important")).text
     run(bot.handle_command("/translate cs"))
     assert bot.prefs.current.translate_lang == "cs"

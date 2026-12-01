@@ -262,13 +262,11 @@ def test_pipeline_tracks_important_items_and_applies_history(db, rules, prefs):
                  "Effective immediately.", source="wh", official=True, weight=1.3)
     minor = raw("Regional furniture retailer beats quarterly earnings estimates", source="x")
     alerts, decisions = run(pipeline.process([urgent, minor]))
-    assert [a.severity for a in alerts] == [Severity.URGENT]
-    assert alerts[0].event_type == "tariffs_trade"
+    assert alerts == [] and decisions[0].severity == Severity.IMPORTANT  # general news: archive only
     assert any("market history +" in r for r in decisions[0].reasons)
     tracked = {r["item_id"] for r in db.query("SELECT item_id FROM reactions WHERE status = 'pending'")}
-    assert tracked == {alerts[0].item.id}  # the minor item is below "important", not tracked
-    assert alerts[0].history is not None
-    assert "📈 <b>Раніше</b>" in format_alert(alerts[0], rules)
+    assert tracked == {decisions[0].item_id}  # the minor item is below "important", not tracked
+    assert feedback.hint("tariffs_trade") is not None
 
 
 def test_simulation_separates_real_impact_from_noise(db, rules):

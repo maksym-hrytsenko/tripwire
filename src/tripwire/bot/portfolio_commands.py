@@ -64,6 +64,22 @@ class PortfolioCommands:
             return Reply(f"{texts.SAVED} Портфель: терміново ≥ {urgent}, важливо ≥ {important}.")
         if action == "level":
             return Reply(texts.LEVEL_FIXED)
+        if action == "push":
+            if rest in ("on", "off"):
+                self.prefs.update(lambda p: setattr(p, "portfolio_push_enabled", rest == "on"))
+                return Reply(texts.SAVED)
+            parts = rest.replace("%", "").split()
+            if len(parts) != 2 or not parts[0].isdigit():
+                raise ValueError("Формат: /portfolio push 90 10 (оцінка й мінімальна частка прямої позиції, %) · "
+                                 "/portfolio push off")
+            threshold, weight = int(parts[0]), float(parts[1].replace(",", "."))
+
+            def push(p: Preferences) -> None:
+                p.portfolio_push_threshold, p.portfolio_push_min_weight, p.portfolio_push_enabled = threshold, weight, True
+
+            self.prefs.update(push)
+            return Reply(f"{texts.SAVED} Термінові по портфелю: лише катастрофа в прямій позиції ≥ {weight:g}% "
+                         f"з оцінкою ≥ {threshold}.")
         if action == "quiet":
             if rest in ("on", "off"):
                 self.prefs.update(lambda p: setattr(p, "portfolio_quiet_enabled", rest == "on"))
@@ -109,8 +125,11 @@ class PortfolioCommands:
         quiet = f"{p.portfolio_quiet_start}–{p.portfolio_quiet_end}" if p.portfolio_quiet_enabled else "вимкнено"
         lines = [
             "<b>💼 Портфель</b>",
-            f"Пороги: терміново ≥ {p.portfolio_urgent_threshold}, важливо ≥ {p.portfolio_important_threshold}; "
-            f"автоматично лише термінові, решта: /news portfolio; тихі години: {quiet}",
+            f"Пороги архіву: 🔴 ≥ {p.portfolio_urgent_threshold}, 🟠 ≥ {p.portfolio_important_threshold}; усе в "
+            f"/news portfolio; тихі години: {quiet}",
+            ("Сам бот пише лише про катастрофу (банкрутство, шахрайство, зупинка торгів…) у прямій позиції "
+             f"≥ {p.portfolio_push_min_weight:g}% з оцінкою ≥ {p.portfolio_push_threshold} (/portfolio push)"
+             if p.portfolio_push_enabled else "Автоматичних сповіщень по портфелю немає (/portfolio push on)"),
             "",
         ]
         if not holdings:

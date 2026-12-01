@@ -78,10 +78,16 @@ def format_alert(alert: Alert, rules: RuleBook, *, lang: str = "uk", tz: str = "
     header = labels[alert.severity]
     if topic_labels:
         header += " · " + " / ".join(topic_labels)
+    if alert.label:
+        header += " · ₿ " + alert.label
+    if alert.coins:
+        header += " · " + ", ".join(alert.coins)
 
     parts = [esc(header), f"<b>{esc(alert.headline)}</b>"]
     if alert.summary:
         parts.append(esc(alert.summary))
+    if alert.why:
+        parts.append(f"🎯 {esc(alert.why)}")
 
     impact_lines = []
     for key in ("markets", "currencies", "sectors", "assets"):

@@ -98,9 +98,10 @@ def test_repository_sources_file_is_valid():
     sources, warnings = build_sources(ROOT / "config" / "sources.toml", settings)
     assert not warnings
     active = {s.info.id for s in sources}
-    # Selective default set: rare, market-moving posters only.
+    # Selective default set: rare, market-moving posters, plus crypto feeds for the urgent filter.
     assert active == {
-        "whitehouse_actions", "fed_press", "ofac", "ustr", "ecb_press", "mw_bulletins", "tg_nbu", "tg_financialjuice",
+        "whitehouse_actions", "fed_press", "ofac", "ustr", "sec_press", "ecb_press", "mw_bulletins", "tg_nbu",
+        "tg_financialjuice", "coindesk", "theblock", "cointelegraph", "tg_wublockchain",
     }
 
 

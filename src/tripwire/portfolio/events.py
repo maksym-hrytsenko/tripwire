@@ -61,6 +61,12 @@ ESCALATE = _p("suspend\\w*", "slash\\w*", "withdraw\\w*", "plunge\\w*", "soar\\w
               "default", "fraud", "halt\\w*", "unexpected\\w*", "surprise\\w*")
 ESCALATE_BONUS = 15
 
+# A catastrophe for the company itself: the only portfolio news that may be pushed (docs/CRYPTO_URGENT.md).
+CATASTROPHE = _p("bankrupt\\w*", "chapter 11", "insolven\\w*", "fraud", "accounting (scandal|irregularities)",
+                 r"(trading|shares) (halted|suspended)", "halts? trading", r"delist\w*", r"default(s|ed)? on",
+                 r"(ceo|cfo|founder) (\w+ ){0,2}(arrested|charged|indicted)", "criminal charges", "liquidation",
+                 r"going concern", r"restat(es|ed|ement) (\w+ ){0,3}(results|earnings|financials)")
+
 # SEC EDGAR form types and 8-K items -> kind.
 FORM_KINDS = {
     "10-Q": "earnings", "10-K": "earnings", "20-F": "earnings", "40-F": "earnings", "6-K": "other",

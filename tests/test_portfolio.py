@@ -191,9 +191,13 @@ def test_portfolio_news_push_only_when_urgent(db, rules, prefs):
 
     shock = raw("Apple unexpectedly suspends dividend and withdraws full-year guidance", source="yahoo")
     alerts, _ = run(pipeline.process([shock]))
+    assert alerts == []  # bad news, but no catastrophe: archive only
+    catastrophe = raw("Apple files for Chapter 11 bankruptcy protection", source="yahoo")
+    alerts, _ = run(pipeline.process([catastrophe]))
     assert len(alerts) == 1 and alerts[0].channel == "portfolio" and alerts[0].severity == Severity.URGENT
     text = format_alert(alerts[0], rules)
     assert "💼 <b>Ваш портфель</b>" in text and "AAPL (пряма позиція 10% портфеля; у VUAA" in text
+    assert "🎯 Чому терміново: катастрофа компанії" in text
 
 
 class Sender:
@@ -207,7 +211,7 @@ class Sender:
 def test_portfolio_alerts_follow_their_own_quiet_hours(db, rules, prefs, monkeypatch):
     monkeypatch.setattr("tripwire.delivery.notifier.MIN_INTERVAL", 0.0)
     pipeline = Pipeline(db, rules, lambda: prefs, portfolio=PortfolioMatcher(sample_portfolio))
-    alerts, _ = run(pipeline.process([raw("Apple unexpectedly suspends dividend and withdraws guidance", source="y")]))
+    alerts, _ = run(pipeline.process([raw("Apple files for Chapter 11 bankruptcy protection", source="y")]))
     assert alerts and alerts[0].channel == "portfolio"
     prefs.quiet_enabled = False
     prefs.urgent_in_quiet = "hold"

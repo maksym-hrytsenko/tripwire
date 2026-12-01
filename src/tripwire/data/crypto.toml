@@ -1,0 +1,395 @@
+# Crypto urgency rules: which events can move BTC or ETH at once and strongly enough to act on.
+#
+# Only these events are pushed by themselves (🔴). Base scores and the `urgent` flag come from the
+# historical study in docs/CRYPTO_URGENT.md (`tripwire crypto-research analyze`); `history` holds its
+# numbers for the "why urgent" line of the message. Re-run the study before changing a base score.
+#
+# Score = type base + magnitude ($ amount, only types with amount = true) + surprise + official source
+#         - speculation - follow-up - summary report - opinion - minor player (types with minor = true).
+# A type with urgent = false never reaches the urgent threshold, whatever the bonuses.
+# Patterns: case-insensitive regular expressions, word boundaries added automatically.
+
+[scoring]
+amount_100m = 5
+amount_300m = 10
+amount_1b = 15
+surprise = 10
+official = 5
+breaking = 5
+speculation = -20
+followup = -20
+report = -30
+partial = -30
+minor = -25
+opinion = -45
+important_threshold = 45   # crypto items from here on are stored as 🟠 «важливо»
+
+[modifiers]
+surprise = ["emergency", "unexpected(ly)?", "surprise[sd]?", "unscheduled", "abrupt(ly)?", "without warning", "intermeeting"]
+breaking = ["breaking", "just in", "urgent", "flash"]
+speculation = [
+  "could", "may", "might", "would", "predicts?", "prediction", "forecasts?", "expects?", "expected to", "analysts?",
+  "rumou?rs?", "reportedly", "considering", "weighs?", "plans? to", "proposals?", "proposes?", "proposed", "urges?",
+  "calls? for", "asks?", "hopes?", "odds", "chances?", "bets?", "if", "why", "how", "what", "\\?", "warns?",
+  "fears?", "could see", "set to", "poised", "likely", "potential(ly)?", "first time since", "deadline",
+  "threatens?", "threat", "ahead of", "possible", "possibly", "suggests?", "suggesting", "considers?", "mulls?", "eyes",
+]
+followup = [
+  "(days?|weeks?|months?|hours?) after", "in the wake of", "aftermath", "following (the|a|its)", "after (the|a|its|last)",
+  "explainer", "inside", "where (the )?\\S+ (\\w+ ){0,4}went", "denies", "recover(s|ed|y)?", "returns?", "refunds?",
+  "reimburs\\w+", "compensat\\w+", "post-?mortem", "update(d|s)? on", "names new", "resumes?", "reopens?", "lessons",
+  "behind", "court", "sues?", "lawsuit", "released?", "early release", "launder\\w*", "traced", "tracks?", "bounty",
+  "after (the|a|an|its|their|last|this|that|\\w+['’]s|\\$)", "following", "during", "since", "risks?", "laid bare", "creditors?", "estate", "trustee", "distribut\\w+", "repay\\w*",
+  "payouts?", "plan", "untraceable", "cash(es|ed)? out", "(freez(es|ing)|froze|seiz(es|ed|ing)) (\\w+ ){0,3}(crypto\\w*|funds|assets|stolen|tokens)", "bankrupt (crypto )?(exchange|lender|firm|platform|company|\\w+)",
+  "bankruptcy (team|plan|court|judge|estate|filing|case|proceedings|lawyers?|administrators?)", "owed",
+  "despite", "identified", "debacle", "maintains?", "boasts?", "calm", "prosecut\\w+", "research", "on \\w+ depeg",
+  "former", "ex-", "trial", "testif\\w+", "verdict", "settlement", "auction",
+]
+partial = [
+  "visa", "mastercard", "cards?", "fiat", "sepa", "bank transfers?", "in (ukraine|russia|nigeria|india|turkey|the uk)",
+  "for (users|customers) in", "some (users|customers|tokens)", "temporarily", "briefly", "scheduled", "maintenance",
+  "wallet upgrade", "network upgrade", "glitch", "delisted tokens?", "will (pause|halt|suspend|stop)", "planned",
+  "on (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w* \\d+", "staking", "rewards?", "for up to",
+  "(data|personal|customer|user) (breach|data|details|information)", "phone numbers?", "details stolen", "leaked data",
+  "(usdc|usdt|usd1|dai) on \\w+", "on (the )?\\w+ (chain|network|blockchain)", "these", "bridged", "wrapped", "take advantage", "acquire assets", "wins bid",
+]
+report = [
+  "this year", "last year", "in 20\\d\\d", "so far", "reports?", "chainalysis", "elliptic", "trm labs", "certik",
+  "immunefi", "peckshield", "annual", "year-to-date", "ytd", "total", "since 20\\d\\d", "record year", "h[12] 20\\d\\d",
+  "q[1-4]( 20\\d\\d)?", "monthly", "per month", "weekly", "losses in",
+]
+opinion = [
+  "opinion", "memes?", "joke", "lol", "imo", "unpopular", "rant", "guide", "explained", "tutorial", "podcast",
+  "interview", "price predictions?", "daily discussion", "lessons?", "my ", "i ", "i'm", "we ", "you ", "your",
+  "reminder", "psa", "tips?", "story of", "remember when", "years? ago", "anniversary",
+]
+
+# Words that make an item about crypto at all (needed by every non-macro type) and the coin-less
+# "whole market" words, which count as all watched coins.
+[context]
+crypto = [
+  "crypto\\w*", "bitcoin", "btc", "ether(eum)?", "eth", "stablecoins?", "tether", "usdt", "usdc", "defi",
+  "blockchain", "tokens?", "binance", "coinbase", "kraken", "bybit", "okx", "ftx", "bitfinex", "kucoin", "huobi", "htx",
+  "gemini", "celsius", "voyager", "blockfi", "terra", "luna", "mt\\.? ?gox", "digital assets?", "altcoins?",
+  "solana", "xrp", "ripple", "exchange", "wallet", "miners?", "mining", "satoshi", "on-?chain", "web3", "nft",
+]
+# Players big enough for their failure to move BTC/ETH (types with minor = true lose points without one).
+major = [
+  "binance", "coinbase", "kraken", "okx", "bybit", "bitfinex", "upbit", "bithumb", "kucoin", "htx", "huobi", "gemini",
+  "crypto\\.com", "robinhood", "hyperliquid", "ftx", "celsius", "genesis", "terra", "luna", "tether", "usdt", "usdc",
+  "circle", "dai", "usde", "ethena", "lido", "blackrock", "fidelity", "grayscale", "microstrategy", "strategy", "mt\\.? ?gox",
+  "ethereum (network|mainnet|blockchain)", "bitcoin network", "bitcoin core", "beacon chain", "spot (bitcoin|ether|eth|btc) etfs?",
+  "(major|largest|biggest|top|second-largest) (crypto )?(exchange|lender|stablecoin|custodian)",
+]
+market = ["crypto( market| markets)?", "cryptocurrenc(y|ies)", "digital assets?", "altcoins?", "stablecoins?", "defi"]
+
+# Known coins: `/crypto add SOL` picks the aliases and the Binance symbol from here; unknown coins get
+# their ticker as the only alias and <TICKER>USDT.
+[coins.BTC]
+name = "Bitcoin"
+aliases = ["bitcoin", "btc", "xbt", "bitcoins"]
+[coins.ETH]
+name = "Ethereum"
+aliases = ["ethereum", "ether", "eth"]
+[coins.SOL]
+name = "Solana"
+aliases = ["solana", "sol"]
+[coins.XRP]
+name = "XRP"
+aliases = ["xrp", "ripple"]
+[coins.BNB]
+name = "BNB"
+aliases = ["bnb"]
+[coins.DOGE]
+name = "Dogecoin"
+aliases = ["dogecoin", "doge"]
+
+# --- event types --------------------------------------------------------------------------------
+# macro = true: the event does not need to mention crypto (it hits every watched coin).
+
+[types.exchange_hack]
+label_uk = "Злам біржі чи протоколу"
+why = "Злами від $1 млрд (LuBian 2020, Bybit 2025, Binance 2026) за добу рухали BTC на 2–4 %, ETH на 3–7 %; менші злами — на рівні звичайного шуму."
+base = 65
+minor = true
+amount = true
+urgent = true
+patterns = [
+  "(exchange|hot wallet|cold wallet|bridge|protocol|wallets?|platform)s? (\\w+ ){0,3}(hack(ed|s)?|exploit(ed|s)?|breach(ed)?|drained|compromised)",
+  "(hack(ed|s)?|exploit(ed|s)?|drain(ed|s)?|stole|steals?|stolen|theft) (\\w+ ){0,8}\\$\\s?[\\d.,]+\\s?(m|b|bn|million|billion)",
+  "\\$\\s?[\\d.,]+\\s?(m|b|bn|million|billion) (\\w+ ){0,5}(hack|exploit|stolen|drained|theft|heist)",
+  "(binance|coinbase|kraken|bybit|okx|bitfinex|kucoin|huobi|htx|gemini|upbit|bithumb|crypto\\.com|bitget|gate\\.io|wazirx) (\\w+ ){0,3}(hack(ed|s)?|exploit(ed)?|breach(ed)?|heist)",
+  "(lazarus|north korea\\w*) (\\w+ ){0,5}(hack\\w*|stole|steal\\w*|launder\\w*)",
+]
+
+[types.exchange_hack.history]  # docs/CRYPTO_URGENT.md
+events = 121
+median_1h = 0.21
+significant_share = 0.11
+period = "2020–2026"
+
+[types.exchange_failure]
+label_uk = "Обвал біржі чи кредитора"
+why = "Зупинки виведення й крах великих бірж і кредиторів (Celsius, FTX у 2022) передували падінню BTC на 6–15 % за добу."
+base = 80
+minor = true
+urgent = true
+patterns = [
+  "(halts?|halted|pauses?|paused|suspends?|suspended|freezes?|froze|frozen|stops?|stopped|disables?|disabled) (\\w+ ){0,3}withdrawals?",
+  "withdrawals? (\\w+ ){0,3}(halted|paused|suspended|frozen|stopped|disabled)",
+  "(exchange|lender|platform|custodian|stablecoin issuer|broker)s? (\\w+ ){0,3}(insolven\\w*|bankrupt\\w*|chapter 11|liquidity crisis|bank run|collaps(e|es|ed|ing))",
+  "(insolven\\w*|bankrupt\\w*|chapter 11|bank run) (\\w+ ){0,4}(exchange|lender|platform|custodian)",
+  "files? for (chapter 11 )?bankruptcy", "bank run",
+  "\\$\\s?[\\d.,]+\\s?(b|bn|billion) (in |of )?(withdrawals|outflows)", "(withdrawals|outflows) (\\w+ ){0,2}(surge|spike|soar)\\w*",
+]
+exclude = ["etfs?", "fund", "trust"]
+
+[types.exchange_failure.history]  # docs/CRYPTO_URGENT.md
+events = 71
+median_1h = 0.34
+significant_share = 0.13
+period = "2020–2026"
+
+[types.stablecoin_depeg]
+label_uk = "Стейблкоїн втратив прив'язку"
+why = "Втрата прив'язки великих стейблкоїнів (UST і USDT у травні 2022, USDC у березні 2023) супроводжувалась різкими рухами BTC у ті самі години."
+base = 80
+minor = true
+urgent = true
+patterns = [
+  "de-?peg(ged|s|ging)?", "(loses?|lost|breaks?|broke) (its |the )?(dollar |us dollar |1:1 )?peg",
+  "(usdt|tether|usdc|dai|ust|usde|fdusd|tusd|busd) (\\w+ ){0,3}(falls?|fell|drops?|dropped|slips?|slipped|plunges?|plunged|crash\\w*|sinks?|sank) (\\w+ ){0,3}(below|under|to) \\$?(1|0\\.\\d+)",
+]
+
+[types.stablecoin_depeg.history]  # docs/CRYPTO_URGENT.md
+events = 28
+median_1h = 0.24
+significant_share = 0.11
+period = "2020–2026"
+
+[types.etf_decision]
+label_uk = "Рішення щодо ETF"
+base = 70
+urgent = false
+patterns = [
+  "(sec|regulators?|commission) (\\w+ ){0,3}(approv\\w*|reject\\w*|den(y|ies|ied)|delay\\w*|postpone\\w*|greenlight\\w*|green-light\\w*|clear(s|ed)?) (\\w+ ){0,6}etfs?",
+  "(spot )?(bitcoin|ether(eum)?|btc|eth|crypto) (\\w+ ){0,2}etfs? (\\w+ ){0,3}(approv\\w*|reject\\w*|denied|delayed|greenlit|begins? trading|start\\w* trading|launch(es|ed)?|go(es)? live|debut\\w*)",
+  "etf (approval|rejection|decision)", "19b-4",
+]
+
+[types.etf_decision.history]  # docs/CRYPTO_URGENT.md
+events = 37
+median_1h = 0.21
+significant_share = 0.16
+period = "2020–2026"
+
+[types.enforcement]
+label_uk = "Регулятор чи суд проти криптокомпанії"
+base = 65
+minor = true
+urgent = false
+patterns = [
+  "(sec|cftc|doj|justice department|regulators?|prosecutors?|fbi|irs|treasury) (\\w+ ){0,3}(sues?|sued|charges?|charged|indict\\w*|arrests?|arrested|raid\\w*|fines?|fined|wells notice|lawsuit against|seize[sd]?|subpoena\\w*)",
+  "(arrest(ed|s)?|indicted|charged|pleads? guilty|sentenced|detained|extradit\\w*) (\\w+ ){0,5}(ceo|founder|executive)",
+  "(ceo|founder) (\\w+ ){0,3}(arrested|indicted|charged|detained|sentenced|pleads? guilty)",
+  "(crypto|bitcoin|mining|exchange) (\\w+ )?(ban|crackdown)", "bans? (\\w+ ){0,3}(crypto\\w*|bitcoin|mining|exchanges?)",
+]
+
+[types.enforcement.history]  # docs/CRYPTO_URGENT.md
+events = 8
+median_1h = 0.17
+significant_share = 0.00
+period = "2020–2026"
+
+[types.policy]
+label_uk = "Державна політика щодо крипти"
+base = 70
+urgent = false
+patterns = [
+  "executive order (\\w+ ){0,6}(crypto\\w*|digital assets?|bitcoin)",
+  "(signs?|signed|passes|passed|approves?|approved|enacts?|enacted|votes? for) (\\w+ ){0,5}(stablecoin|crypto|digital asset|market structure|genius|clarity|fit21) (act|bill|law|legislation)",
+  "legal tender",
+  "(sec|cftc|doj) (\\w+ ){0,3}(drops?|dropped|ends?|ended|dismiss\\w*|closes?|closed|settles?|settled|withdraws?) (\\w+ ){0,5}(case|lawsuit|investigation|appeal|probe)",
+  "(court|judge) (\\w+ ){0,3}(rules?|ruled|ruling) (\\w+ ){0,6}(xrp|ripple|coinbase|grayscale|crypto)",
+]
+
+[types.policy.history]  # docs/CRYPTO_URGENT.md
+events = 47
+median_1h = 0.19
+significant_share = 0.11
+period = "2020–2026"
+
+[types.strategic_reserve]
+label_uk = "Державний резерв криптовалют США"
+why = "Оголошення резерву 02.03.2025: BTC +3 %, ETH +8 % за годину після першого заголовка."
+base = 85
+urgent = true
+macro = true
+patterns = [
+  "(trump|president|white house|u\\.?s\\.? government|treasury) (\\w+ ){0,4}(announc\\w+|signs?|signed|orders?|ordered|creat\\w+|establish\\w*|confirm\\w*|launch\\w*) (\\S+ ){0,6}(bitcoin|crypto|digital asset)s? (strategic )?reserve",
+  "executive order (\\S+ ){0,6}(bitcoin|crypto|digital asset) (strategic )?reserve", "(bitcoin|crypto) reserve (\\w+ ){0,3}executive order",
+]
+# Not the US federal government, or not a decision.
+exclude = [
+  "states?", "texas", "new hampshire", "arizona", "florida", "bills?", "lawmakers?", "senators?", "congress\\w*",
+  "brazil", "kazakhstan", "bhutan", "el salvador", "pakistan", "case for", "stalls?", "lobbying", "funding",
+  "hearing", "company", "corporate", "hits?", "sparks?",
+]
+
+[types.strategic_reserve.history]  # docs/CRYPTO_URGENT.md
+events = 4
+median_1h = 1.41
+significant_share = 0.25
+period = "2020–2026"
+
+[types.sanctions]
+label_uk = "Санкції"
+base = 45
+urgent = false
+patterns = [
+  "(ofac|treasury|u\\.?s\\.?|eu) (\\w+ ){0,4}sanction\\w*", "sanction\\w* (\\w+ ){0,5}(exchange|mixer|tornado cash|garantex|crypto\\w*|wallets?|addresses)",
+]
+
+[types.sanctions.history]  # docs/CRYPTO_URGENT.md
+events = 11
+median_1h = 0.19
+significant_share = 0.00
+period = "2020–2026"
+
+[types.network_outage]
+label_uk = "Збій мережі"
+base = 70
+minor = true
+urgent = false
+patterns = [
+  "(network|chain|mainnet|blockchain|bitcoin|ethereum|beacon chain) (\\w+ ){0,3}(halt(s|ed)?|outage|goes down|went down|stall(s|ed)?|stops? (producing )?blocks|lost finality|loses finality|split)",
+  "(chain split|consensus (bug|failure|issue)|critical (bug|vulnerability)|inflation bug|finality (issue|incident)|51% attack|reorg)",
+]
+
+[types.network_outage.history]  # docs/CRYPTO_URGENT.md
+events = 13
+median_1h = 0.33
+significant_share = 0.00
+period = "2020–2026"
+
+[types.protocol_upgrade]
+label_uk = "Оновлення протоколу"
+base = 25
+urgent = false
+patterns = [
+  "(hard fork|upgrade|the merge|shapella|dencun|pectra|fusaka|glamsterdam|taproot|halving) (\\w+ ){0,3}(goes live|went live|is live|activated|activates|completed|complete|happened|done|succeeds|succeeded)",
+  "(hard fork|shapella|dencun|pectra|fusaka|glamsterdam|halving)",
+]
+
+[types.central_bank_emergency]
+label_uk = "Позапланове рішення центробанку"
+why = "Позапланові дії ФРС: 15.03.2020 — BTC +13,8 % за годину; різкий рух у 40 % випадків."
+base = 85
+urgent = true
+macro = true
+patterns = [
+  "(fed|federal reserve|fomc|central banks?|ecb|boj|bank of japan|bank of england|boe|pboc|snb)s? (\\w+ ){0,4}(emergency|unscheduled|intermeeting|surprise) (\\w+ ){0,2}(rate |interest rate )?(cut|hike|meeting|move|decision|action)",
+  "emergency (interest )?rate (cut|hike)", "(emergency|unscheduled|intermeeting) (fomc|fed) meeting",
+  "(target range|federal funds|policy rate|interest rates?|basis points?) (\\S+ ){0,10}(in|at) an? (unscheduled|emergency|intermeeting) meeting",
+  "coordinated (central bank )?action",
+  "(fed|federal reserve|ecb|boj) (\\w+ ){0,3}(restarts?|launch(es)?|halts?|resumes?) (\\w+ ){0,2}quantitative (easing|tightening)",
+]
+
+[types.central_bank_emergency.history]  # docs/CRYPTO_URGENT.md
+events = 5
+median_1h = 0.90
+significant_share = 0.40
+period = "2020–2026"
+
+[types.central_bank]
+label_uk = "Планове рішення центробанку"
+base = 45
+urgent = false
+macro = true
+patterns = [
+  "(fed|federal reserve|fomc|ecb|boj|bank of japan|bank of england|boe|pboc) (\\w+ ){0,3}(cuts?|raises?|hikes?|holds?|keeps?|leaves?|lowers?|lifts?) (\\w+ ){0,4}(interest |policy |key |benchmark )?rates?",
+  "fomc statement", "(\\d+|half|quarter|full)[- ]?(point|bps?|basis[- ]points?|percentage[- ]points?) (rate )?(cut|hike)",
+]
+
+[types.central_bank.history]  # docs/CRYPTO_URGENT.md
+events = 70
+median_1h = 0.70
+significant_share = 0.47
+period = "2020–2026"
+
+[types.tariff_shock]
+label_uk = "Митний шок"
+why = "Митні рішення 2025 року давали різкий рух у 40 % випадків (на фоні 3 %); пауза 09.04.2025 — BTC +1,4 %, ETH +4 % за годину."
+base = 80
+urgent = true
+macro = true
+patterns = [
+  "(\\d{2,3})\\s?% (additional |new )?tariffs? (\\w+ ){0,4}(on )?(all )?(china|chinese|imports|goods|eu|european|every)",
+  "tariffs? on all (\\w+ ){0,2}(imports|goods|countries|chinese)",
+  "(paus(e|es|ed|ing)|suspend\\w*|lift(s|ed)?|remov(e|es|ed)|cancel\\w*|roll(s|ed)? back|scrap\\w*) (\\w+ ){0,3}tariffs?",
+  "\\d+[- ]day (tariff )?pause", "trade war (escalat\\w+|truce|deal|ends?)",
+]
+exclude = ["legal", "lawsuit", "court", "motion", "sec", "dispute", "case"]
+
+[types.tariff_shock.history]  # docs/CRYPTO_URGENT.md
+events = 10
+median_1h = 0.43
+significant_share = 0.40
+period = "2020–2026"
+
+[types.macro_shock]
+label_uk = "Макрошок"
+why = "Макрошоки давали різкий рух у 19 % випадків (на фоні 3 %)."
+base = 65
+urgent = true
+macro = true
+patterns = [
+  "(retaliat\\w+) (\\w+ ){0,3}tariffs?", "trade war",
+  "(cpi|inflation|consumer prices) (\\w+ ){0,5}(hotter|cooler|higher|lower|faster|slower) than (expected|forecast)",
+  "(stock market|stocks|s&p 500|nasdaq|dow|nikkei|global markets?) (\\w+ ){0,2}(crash\\w*|plunge\\w*|tumble\\w*|meltdown|rout)",
+  "circuit breakers?", "declares? war", "invasion", "invades?", "(nuclear|missile) (strikes?|attacks?)", "martial law",
+  "(debt|sovereign) default", "carry trade (unwind\\w*|collapse\\w*)", "bank (failure|collapse)", "fdic (takes over|seize\\w*)",
+]
+
+[types.macro_shock.history]  # docs/CRYPTO_URGENT.md
+events = 26
+median_1h = 0.22
+significant_share = 0.19
+period = "2020–2026"
+
+[types.large_transfer]
+label_uk = "Великі продажі чи переміщення"
+base = 55
+amount = true
+urgent = false
+patterns = [
+  "(mt\\.? ?gox|mtgox) (\\w+ ){0,5}(moves?|moved|transfers?|transferred|repay\\w*|distribut\\w*|sends?|sent|creditors?)",
+  "(government|governments|silk road|seized|bitfinex hack) (\\w+ ){0,6}(moves?|moved|transfers?|transferred|sells?|sold|selling|dump\\w*|auction\\w*|liquidat\\w*)",
+  "(sells?|sold|dump(s|ed)?|moves?|moved|transfers?|transferred|offload\\w*|unload\\w*) ([\\w,.$]+ ){0,3}\\$?[\\d,.]+\\s?(k|thousand|million|billion|b|bn|m)? ?(worth of )?(bitcoin|btc|eth|ether)",
+  "whales? (\\w+ ){0,3}(moves?|moved|dump\\w*|sells?|sold|transfers?)",
+  "(strategy|microstrategy|tesla|grayscale|blackrock) (\\w+ ){0,3}(sells?|sold|dump\\w*|liquidat\\w*)",
+]
+
+[types.large_transfer.history]  # docs/CRYPTO_URGENT.md
+events = 69
+median_1h = 0.16
+significant_share = 0.04
+period = "2020–2026"
+
+[types.adoption]
+label_uk = "Інституційні покупки й потоки"
+base = 15
+urgent = false
+patterns = [
+  "(buys?|bought|acquires?|acquired|adds?|added|purchases?|purchased) ([\\w,.$]+ ){0,4}(bitcoin|btc|ether|eth)",
+  "etfs? (\\w+ ){0,3}(inflows?|outflows?)", "(inflows?|outflows?) (\\w+ ){0,3}etfs?", "treasury (company|firm|strategy)",
+]
+
+[types.price_action]
+label_uk = "Рух ціни (уже стався)"
+base = 15
+urgent = false
+patterns = [
+  "(bitcoin|btc|ether|eth|ethereum|crypto\\w*|market) (\\w+ ){0,4}(crash\\w*|plunge\\w*|tumble\\w*|surge\\w*|soar\\w*|jumps?|jumped|drops?|dropped|falls?|fell|rall(y|ies|ied)|dips?|dipped|slides?|slid|hits?|tops?|topped|breaks?|broke|reclaims?|sinks?|sank|bleeds?|dumps?|dumped|pumps?|pumped)",
+  "liquidat(ed|ions?)", "all[- ]time highs?", "\\bath\\b", "new highs?", "(red|green) (day|candle)", "fear (and|&) greed",
+]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import time
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from ..models import Alert, Severity
 from ..monitoring.metrics import Metrics
+from ..pipeline.gate import UrgentGate
 from ..pipeline.rules import RuleBook
 from ..preferences import Preferences
 from ..storage.db import Database
@@ -37,6 +39,7 @@ class Notifier:
         tz: str = "Europe/Kyiv",
         metrics: Metrics | None = None,
         clock: Callable[[], datetime] | None = None,
+        gate: UrgentGate | None = None,
     ):
         self.sender = sender
         self.owner_id = owner_id
@@ -46,21 +49,37 @@ class Notifier:
         self.tz = tz
         self.metrics = metrics or Metrics()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self.gate = gate or UrgentGate(db)
         self._lock = asyncio.Lock()
         self._last_sent = 0.0
 
     def local_now(self) -> datetime:
         return self._clock().astimezone(ZoneInfo(self.tz))
 
-    async def _send(self, text: str, *, silent: bool) -> None:
+    async def _send(self, text: str, *, silent: bool) -> object:
         async with self._lock:
             wait = MIN_INTERVAL - (time.monotonic() - self._last_sent)
             if wait > 0:
                 await asyncio.sleep(wait)
-            await self.sender.send_message(self.owner_id, text, silent=silent)
+            result = await self.sender.send_message(self.owner_id, text, silent=silent)
             self._last_sent = time.monotonic()
             self.metrics.inc("messages_sent")
             self.metrics.touch("last_message")
+            return result
+
+    async def _merge(self, alert: Alert) -> None:
+        """Another source about an event already pushed: edit that message, no new notification."""
+        record = self.gate.record(alert.merge_into["item_id"]) if alert.merge_into else None
+        if not record or not record.get("message_id") or not hasattr(self.sender, "edit_message"):
+            self.metrics.inc("alerts_merged_unsent")
+            return
+        lines = [f"• {html.escape(line[:200], quote=False)}" for line in record.get("related", [])[-8:]]
+        text = record["text"] + "\n\n➕ <b>Також про цю подію</b>:\n" + "\n".join(lines)
+        try:
+            await self.sender.edit_message(self.owner_id, record["message_id"], text[:4000])
+            self.metrics.inc("alerts_merged")
+        except Exception:
+            log.warning("merge edit failed", extra={"item": alert.item.id})
 
     async def send_text(self, text: str, *, silent: bool = True) -> None:
         """Service messages (tax reminders): paused means paused, quiet hours hold nothing here."""
@@ -89,6 +108,9 @@ class Notifier:
             if prefs.paused:
                 self.metrics.inc("alerts_dropped_paused")
                 continue
+            if alert.merge_into is not None:
+                await self._merge(alert)
+                continue
             if alert.severity >= Severity.URGENT:
                 if quiet and prefs.urgent_in_quiet == "hold":
                     self._defer(alert)
@@ -101,7 +123,10 @@ class Notifier:
                 silent = True
             text = format_alert(alert, self.rules, lang=prefs.lang, tz=self.tz)
             try:
-                await self._send(text, silent=silent)
+                result = await self._send(text, silent=silent)
+                if alert.severity >= Severity.URGENT:
+                    message_id = result.get("message_id") if isinstance(result, dict) else None
+                    self.gate.attach_message(alert.item.id, message_id, text)
             except Exception:
                 self.metrics.inc("delivery_errors")
                 log.exception("delivery failed", extra={"item": alert.item.id})

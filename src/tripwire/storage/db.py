@@ -176,6 +176,14 @@ class Database:
         ).fetchone()
         return row is not None
 
+    def notified_in_cluster(self, cluster_id: str) -> str | None:
+        """Id of the item of this cluster that was pushed (the message other sources are appended to)."""
+        row = self._exec(
+            "SELECT id FROM items WHERE cluster_id = ? AND notified_at IS NOT NULL ORDER BY notified_at LIMIT 1",
+            (cluster_id,),
+        ).fetchone()
+        return row["id"] if row else None
+
     def recent_items(self, since: datetime) -> Iterator[sqlite3.Row]:
         return iter(
             self._exec(

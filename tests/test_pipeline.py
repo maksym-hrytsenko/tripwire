@@ -6,12 +6,19 @@ from conftest import raw, run
 from tripwire.models import Affects, AiResult, Severity
 from tripwire.pipeline.pipeline import Pipeline
 from tripwire.pipeline.dedup import Deduplicator
+from tripwire.crypto.events import CryptoClassifier
 
-URGENT = raw("Presidential Proclamation imposing a 25% tariff on all imports from the European Union",
-             "Effective immediately.", source="wh", official=True, weight=1.3)
+# A general headline that scores high by the rules: archived as «важливо», never pushed by itself.
+URGENT = raw("National Bank of Ukraine raises key policy rate to 17%, tightens hryvnia FX rules", source="tg_nbu",
+             official=True, weight=1.3)
+# A crypto event that is pushed (docs/CRYPTO_URGENT.md).
+CRYPTO = raw("BREAKING: Kraken halts all withdrawals and files for bankruptcy", source="coindesk")
+CLASSIFIER = CryptoClassifier.load()
 
 
 def make(db, rules, prefs, **kw):
+    kw.setdefault("crypto", CLASSIFIER)
+    prefs.crypto_urgent_threshold = 75
     return Pipeline(db, rules, lambda: prefs, **kw)
 
 
@@ -25,11 +32,18 @@ def test_seed_records_without_alerting(db, rules, prefs):
     assert alerts == []
 
 
+def test_general_news_are_never_pushed(db, rules, prefs):
+    alerts, decisions = run(make(db, rules, prefs).process([URGENT]))
+    assert alerts == [] and decisions[0].outcome == "below_threshold"
+    assert decisions[0].severity is Severity.IMPORTANT and decisions[0].score >= prefs.urgent_threshold
+
+
 def test_urgent_alert_and_same_event_suppressed(db, rules, prefs):
     pipeline = make(db, rules, prefs)
-    rewrite = raw("Trump imposes 25% tariff on all EU imports effective immediately", source="cnbc")
-    alerts, decisions = run(pipeline.process([URGENT, rewrite]))
-    assert [a.severity for a in alerts] == [Severity.URGENT]
+    rewrite = raw("Kraken halts all withdrawals, files for bankruptcy", source="cnbc")
+    alerts, decisions = run(pipeline.process([CRYPTO, rewrite]))
+    assert [a.severity for a in alerts] == [Severity.URGENT, Severity.URGENT]
+    assert alerts[1].merge_into is not None  # appended to the first message, no new notification
     assert decisions[1].outcome == "same_event"
     assert db.recent_alerts()[0]["severity"] == "urgent"
 
@@ -49,11 +63,11 @@ def test_disabled_topic_is_filtered(db, rules, prefs):
 
 
 def test_restart_keeps_dedup_window(db, rules, prefs):
-    run(make(db, rules, prefs).process([URGENT]))
+    run(make(db, rules, prefs).process([CRYPTO]))
     fresh = make(db, rules, prefs, dedup=Deduplicator())
-    rewrite = raw("Trump imposes 25% tariff on all EU imports effective immediately", source="cnbc")
+    rewrite = raw("Kraken halts all withdrawals, files for bankruptcy", source="cnbc")
     alerts, decisions = run(fresh.process([rewrite]))
-    assert alerts == [] and decisions[0].outcome == "same_event"
+    assert decisions[0].outcome == "same_event" and all(a.merge_into for a in alerts)
 
 
 class FakeAi:
@@ -75,12 +89,13 @@ def ai_result(importance, severity="important"):
 
 def test_ai_result_is_blended_and_used_for_text(db, rules, prefs):
     ai = FakeAi(ai_result(90, "urgent"))
-    alerts, _ = run(make(db, rules, prefs, ai=ai).process([URGENT]))
-    assert ai.calls == 1
+    _, decisions = run(make(db, rules, prefs, ai=ai).process([URGENT]))
+    assert ai.calls == 1 and decisions[0].score == round(0.75 * 90 + 0.25 * 100)
+    alerts, _ = run(make(db, rules, prefs, ai=ai).process([CRYPTO]))
+    assert ai.calls == 2  # urgent crypto candidates always get the summary
     alert = alerts[0]
     assert alert.headline == "Заголовок українською"
     assert alert.original_language is False
-    assert alert.score == round(0.75 * 90 + 0.25 * 100)
 
 
 def test_ai_can_veto_noise(db, rules, prefs):
@@ -96,5 +111,5 @@ def test_ai_skipped_for_low_rule_scores(db, rules, prefs):
 
 
 def test_ai_failure_falls_back_to_rules(db, rules, prefs):
-    alerts, _ = run(make(db, rules, prefs, ai=FakeAi(None)).process([URGENT]))
+    alerts, _ = run(make(db, rules, prefs, ai=FakeAi(None)).process([CRYPTO]))
     assert alerts[0].severity is Severity.URGENT and alerts[0].original_language

@@ -53,6 +53,17 @@ class Preferences:
     report_reminder_repeat_day: int = 10
     report_reminder_time: str = "10:00"
     report_reminder_max: int = 3
+    # Urgent pushes (docs/CRYPTO_URGENT.md): only events that move the watched coins at once.
+    crypto_enabled: bool = True
+    crypto_coins: list[str] = field(default_factory=lambda: ["BTC", "ETH"])
+    crypto_urgent_threshold: int = 80
+    urgent_daily_limit: int = 2  # pushes per rolling 24 hours, crypto and portfolio together
+    urgent_min_interval_minutes: int = 120
+    urgent_merge_hours: int = 6  # a related item within this time is appended to the earlier message
+    # Portfolio news push only for a catastrophe at a large direct holding, with the reason in the message.
+    portfolio_push_enabled: bool = True
+    portfolio_push_threshold: int = 90
+    portfolio_push_min_weight: float = 10.0
 
     # --- derived helpers -------------------------------------------------
 
@@ -131,6 +142,18 @@ class Preferences:
         if not 1 <= self.report_reminder_max <= 6:
             raise ValueError("report_reminder_max must be 1..6")
         parse_hhmm(self.report_reminder_time)
+        if not 0 <= self.crypto_urgent_threshold <= 100 or not 0 <= self.portfolio_push_threshold <= 100:
+            raise ValueError("crypto and portfolio push thresholds must be within 0..100")
+        if not 0 <= self.urgent_daily_limit <= 10:
+            raise ValueError("urgent_daily_limit must be 0..10")
+        if not 0 <= self.urgent_min_interval_minutes <= 24 * 60:
+            raise ValueError("urgent_min_interval_minutes must be 0..1440")
+        if not 0 <= self.urgent_merge_hours <= 48:
+            raise ValueError("urgent_merge_hours must be 0..48")
+        if not 0 <= self.portfolio_push_min_weight <= 100:
+            raise ValueError("portfolio_push_min_weight must be 0..100")
+        if not all(isinstance(c, str) and re.fullmatch(r"[A-Z0-9]{2,10}", c) for c in self.crypto_coins):
+            raise ValueError("crypto_coins must be tickers like BTC, ETH")
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -176,6 +199,29 @@ class Preferences:
         for key in ("enabled", "day", "repeat_day", "time", "max"):
             if key in rr:
                 data[f"report_reminder_{key}"] = rr[key]
+        crypto = raw.get("crypto", {})
+        for key, field_name in (
+            ("enabled", "crypto_enabled"),
+            ("coins", "crypto_coins"),
+            ("urgent_threshold", "crypto_urgent_threshold"),
+        ):
+            if key in crypto:
+                data[field_name] = crypto[key]
+        limits = raw.get("urgent_limits", {})
+        for key, field_name in (
+            ("daily", "urgent_daily_limit"),
+            ("min_interval_minutes", "urgent_min_interval_minutes"),
+            ("merge_hours", "urgent_merge_hours"),
+        ):
+            if key in limits:
+                data[field_name] = limits[key]
+        for key, field_name in (
+            ("push_enabled", "portfolio_push_enabled"),
+            ("push_threshold", "portfolio_push_threshold"),
+            ("push_min_weight", "portfolio_push_min_weight"),
+        ):
+            if key in pa:
+                data[field_name] = pa[key]
         if "translate_lang" in raw:
             data["translate_lang"] = raw["translate_lang"]
         if "lang" in raw:

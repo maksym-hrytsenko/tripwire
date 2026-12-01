@@ -2,7 +2,7 @@
 then measurement, statistics and the resulting score adjustments. No network.
 
 Scenario field `market` ({"SPX": -1.2}) sets the shock in percent over ten minutes after the news;
-without it urgent scenarios move their first watched asset by 1 %, important ones by 0.4 %, others
+without it scenarios the rules rate 🔴 move their first watched asset by 1 %, 🟠 by 0.4 %, others
 not at all.
 """
 
@@ -83,8 +83,9 @@ async def simulate_market(scenarios: list[Scenario], rules: RuleBook, catalog: A
             event_type = result.topics[0] if result.topics else "other"
             assets = catalog.for_event(event_type)
             shocks = dict(scenario.market)
-            if not shocks and scenario.expect in DEFAULT_SHOCK and assets:
-                shocks = {assets[0].id: DEFAULT_SHOCK[scenario.expect]}
+            level = prefs.severity_for(result.score).key  # how strong the event is by the rules
+            if not shocks and level in DEFAULT_SHOCK and assets:
+                shocks = {assets[0].id: DEFAULT_SHOCK[level]}
             for asset_id, pct in shocks.items():
                 asset = catalog.get(asset_id)
                 if asset is not None:
