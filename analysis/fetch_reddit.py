@@ -38,10 +38,10 @@ def fetch_range(http, sub: str, after: int, before: int) -> list[dict] | None:
     return rows
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--z", type=float, default=6.0)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     ensure_dirs()
     done = {(r["sub"], r["bucket"]) for r in read_jsonl(CACHE)}
     events = json.loads((RESULTS / "moves.json").read_text())["events"]

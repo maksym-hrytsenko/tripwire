@@ -22,16 +22,16 @@ from .common import DATA, STUDY_END, UTC, client, ensure_dirs, get
 
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15"
-PLAN = {"1d": {"period1": "946684800", "period2": "1796083200"}, "1h": {"range": "730d", "includePrePost": "true"},
+PLAN = {"1d": {"period1": "946684800", "period2": str(int(STUDY_END.timestamp()))}, "1h": {"range": "730d", "includePrePost": "true"},
         "15m": {"range": "60d", "includePrePost": "true"}}
 
 
-def fetch_yahoo(symbol: str) -> None:
+def fetch_yahoo(symbol: str, refresh: bool = False) -> None:
     with client() as http:
         http.headers["User-Agent"] = BROWSER_UA
         for interval, params in PLAN.items():
             out = DATA / f"yahoo-{symbol}-{interval}.json"
-            if out.exists():
+            if out.exists() and not refresh:
                 continue
             response = get(http, YAHOO.format(symbol=symbol), params={"interval": interval, **params})
             response.raise_for_status()
@@ -52,11 +52,16 @@ async def fetch_crypto() -> None:
             await fetch_minutes(http, symbol, DATA / f"{symbol}-1m.f32", until=STUDY_END - timedelta(minutes=1))
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--refresh", action="store_true", help="download the Yahoo bars again (quarterly review)")
+    args = ap.parse_args(argv)
     ensure_dirs()
     for symbol in ("NVDA", "QQQ"):
-        fetch_yahoo(symbol)
-    asyncio.run(fetch_crypto())
+        fetch_yahoo(symbol, refresh=args.refresh)
+    asyncio.run(fetch_crypto())  # minute closes resume from the end of the cached series
 
 
 if __name__ == "__main__":

@@ -21,9 +21,10 @@ RESULTS = DATA / "results"
 USER_AGENT = "tripwire-research/2.0 (personal news filter study)"
 UTC = timezone.utc
 
-# The study period for news attribution: the last 24 full months before the study date.
-STUDY_END = datetime(2026, 12, 1, tzinfo=UTC)
-STUDY_START = datetime(2024, 12, 1, tzinfo=UTC)
+# The study period for news attribution: the last 24 full months before the study date. The quarterly review
+# (python -m analysis.refresh, make study-refresh) moves the end with STUDY_END=YYYY-MM-DD.
+STUDY_END = datetime.fromisoformat(os.environ.get("STUDY_END", "2026-12-01")).replace(tzinfo=UTC)
+STUDY_START = STUDY_END.replace(year=STUDY_END.year - 2)
 # The public FinancialJuice archive (t.me/s) starts here; before it the headline stream is much thinner.
 FJ_START = datetime(2025, 3, 6, tzinfo=UTC)
 

@@ -1,6 +1,7 @@
 PY ?= .venv/bin/python
+STUDY_END ?= $(shell date -u +%Y-%m-01)
 
-.PHONY: venv test simulate simulate-urgent simulate-market study tax-demo check-sources run run-sim docker
+.PHONY: venv test simulate simulate-urgent simulate-market study study-refresh analytics-build tax-demo check-sources run run-sim docker
 
 venv:
 	python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
@@ -18,6 +19,15 @@ simulate-urgent:
 study:
 	$(PY) -m analysis.moves && $(PY) -m analysis.attribute --z 6 && $(PY) -m analysis.build_filter \
 		&& $(PY) -m analysis.backtest && $(PY) -m analysis.backtest --sweep && $(PY) -m analysis.report > /dev/null
+
+# Quarterly review: fresh data, then the study, the macro surprises and the analytics page's study events.
+study-refresh:
+	STUDY_END=$(STUDY_END) $(PY) -m analysis.refresh && STUDY_END=$(STUDY_END) $(MAKE) study \
+		&& STUDY_END=$(STUDY_END) $(PY) -m analysis.macro && STUDY_END=$(STUDY_END) $(PY) -m analytics.build --skip-candles
+
+# The analytics page's database (data/analytics.db) from the study and the full price history; copy it to the server.
+analytics-build:
+	$(PY) -m analytics.build
 
 simulate-market:
 	$(PY) -m tripwire simulate-market

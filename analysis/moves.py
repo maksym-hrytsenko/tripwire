@@ -309,10 +309,10 @@ def threshold_table(base: dict[str, list[Event]]) -> list[dict]:
     return rows
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--z", type=float, default=min(THRESHOLDS), help="lowest |z| kept in moves.json")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     ensure_dirs()
     base = detect(args.z)
     table = threshold_table(base)

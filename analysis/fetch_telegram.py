@@ -59,14 +59,14 @@ def fetch(channel: str, since: datetime, pause: float = 1.0, *, before: int | No
             time.sleep(pause)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("channels", nargs="+")
     ap.add_argument("--since", default="2024-10-01")
     ap.add_argument("--before", type=int, help="start below this post id")
     ap.add_argument("--stop-id", type=int, default=1, help="stop at this post id")
     ap.add_argument("--part", default="", help="name of a parallel id range")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     ensure_dirs()
     since = datetime.fromisoformat(args.since).replace(tzinfo=UTC)
     for channel in args.channels:

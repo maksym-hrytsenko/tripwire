@@ -87,7 +87,10 @@ def make_filter(index_data: dict | None, use_similarity: bool = True) -> UrgentF
 
     data = tomllib.loads(resources.files("tripwire.data").joinpath("urgent.toml").read_text(encoding="utf-8"))
     index = LeaveOutIndex.from_dict(index_data) if (index_data and use_similarity) else None
-    return UrgentFilter(EventClassifier(data), index, SimilaritySettings.from_dict(data.get("similarity", {})))
+    from tripwire.urgent.macro import MacroSurprise
+
+    return UrgentFilter(EventClassifier(data), index, SimilaritySettings.from_dict(data.get("similarity", {})),
+                        MacroSurprise.load())
 
 
 def run_filter(flt: UrgentFilter, items: list[news.News], threshold: int, merge_hours: int = 6) -> list[Push]:
