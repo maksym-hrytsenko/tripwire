@@ -84,6 +84,59 @@ def headline_schema() -> dict[str, Any]:
     }
 
 
+def verify_schema(assets: list[str]) -> dict[str, Any]:
+    """Level 3 of the urgent filter: confirm the event, its impact and direction, and a short version."""
+    return {
+        "type": "object",
+        "properties": {
+            "urgent": {"type": "boolean"},
+            "impact": {"type": "string", "enum": ["high", "medium", "low"]},
+            "direction": {
+                "type": "object",
+                "properties": {a: {"type": "string", "enum": ["up", "down", "unclear"]} for a in assets},
+                "required": list(assets),
+                "additionalProperties": False,
+            },
+            "summary": {"type": "string"},
+            "reason": {"type": "string"},
+        },
+        "required": ["urgent", "impact", "direction", "summary", "reason"],
+        "additionalProperties": False,
+    }
+
+
+VERIFY_EXCERPT_CHARS = 300  # the model sees the headline and this much of the text, never the whole article
+
+
+def build_verify_message(item: NewsItem) -> str:
+    excerpt = " ".join(item.summary.split())
+    if excerpt.lower().startswith(item.title.lower()):
+        excerpt = excerpt[len(item.title):].strip(" .:-—")
+    if len(excerpt) > VERIFY_EXCERPT_CHARS:
+        excerpt = excerpt[: VERIFY_EXCERPT_CHARS - 1].rstrip() + "…"
+    lines = [f"Source: {item.source_name}{' (official)' if item.official else ''}", f"Headline: {item.title}"]
+    if excerpt:
+        lines.append(f"Excerpt: {excerpt}")
+    return "\n".join(lines)
+
+
+@dataclass
+class UrgentCheck:
+    urgent: bool
+    impact: str
+    direction: dict[str, str]
+    summary: str
+    reason: str
+    cached: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any], cached: bool = False) -> "UrgentCheck":
+        impact = data.get("impact", "low")
+        direction = {str(k): (v if v in ("up", "down") else "unclear") for k, v in (data.get("direction") or {}).items()}
+        return cls(bool(data.get("urgent", False)), impact if impact in ("high", "medium", "low") else "low",
+                   direction, str(data.get("summary", "")).strip(), str(data.get("reason", "")).strip(), cached)
+
+
 def build_system_prompt(prefs: Preferences, topic_ids: list[str], headline_only: bool = False) -> str:
     name = "assess_headline.md" if headline_only else "assess.md"
     template = resources.files("tripwire.prompts").joinpath(name).read_text(encoding="utf-8")
@@ -246,6 +299,64 @@ class AiAssessor:
 
     def budget_left(self) -> float:
         return self.daily_budget_usd - self._db.ai_spend_today(self._today())
+
+    def build_verify_request(self, item: NewsItem, event_label: str, assets: list[str], prefs: Preferences) -> dict[str, Any]:
+        template = resources.files("tripwire.prompts").joinpath("verify_urgent.md").read_text(encoding="utf-8")
+        system = (template.replace("{assets}", ", ".join(assets)).replace("{event_type}", event_label)
+                  .replace("{language}", LANGUAGE_NAMES.get(prefs.lang, "Ukrainian")))
+        return self._with_fallback({
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": build_verify_message(item)}],
+            "output_config": {"effort": self.effort, "format": {"type": "json_schema", "schema": verify_schema(assets)}},
+        })
+
+    async def verify_urgent(self, item: NewsItem, event_label: str, assets: list[str],
+                            prefs: Preferences) -> UrgentCheck | None:
+        """Level 3: the model confirms an urgent candidate (cached, within the daily budget); None if unavailable."""
+        basis = "\x1f".join(["verify", self.model, prefs.lang, event_label, ",".join(assets), build_verify_message(item)])
+        key = hashlib.sha256(basis.encode("utf-8")).hexdigest()
+        cached = self._db.ai_cache_get(key)
+        if cached is not None:
+            self.stats.cache_hits += 1
+            return UrgentCheck.from_dict(cached, cached=True)
+        data = await self._call(item, self.build_verify_request(item, event_label, assets, prefs))
+        if data is None:
+            return None
+        self._db.ai_cache_put(key, data)
+        return UrgentCheck.from_dict(data)
+
+    async def _call(self, item: NewsItem, request: dict[str, Any]) -> dict[str, Any] | None:
+        if self.budget_left() <= 0:
+            self.stats.skipped_budget += 1
+            log.warning("ai daily budget exhausted, using rules only", extra={"item": item.id})
+            return None
+        try:
+            if "betas" in request:
+                response = await self._client.beta.messages.create(**request)
+            else:
+                response = await self._client.messages.create(**request)
+        except anthropic.RateLimitError:
+            self.stats.errors += 1
+            log.warning("ai rate limited", extra={"item": item.id})
+            return None
+        except anthropic.APIStatusError as exc:
+            self.stats.errors += 1
+            log.error("ai api error", extra={"status": exc.status_code, "item": item.id})
+            return None
+        except anthropic.APIConnectionError:
+            self.stats.errors += 1
+            log.error("ai connection error", extra={"item": item.id})
+            return None
+        cost = estimate_cost(self.model, response.usage)
+        self._db.ai_spend_add(self._today(), cost)
+        self.stats.calls += 1
+        data = parse_response(response)
+        if data is None:
+            self.stats.errors += 1
+            log.warning("ai returned no usable result", extra={"item": item.id, "stop": response.stop_reason})
+        return data
 
     async def assess(
         self, item: NewsItem, rules: RuleResult, prefs: Preferences, cluster_sources: int = 1

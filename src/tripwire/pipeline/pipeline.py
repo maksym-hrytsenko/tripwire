@@ -18,13 +18,14 @@ from .normalize import normalize
 from .rules import RuleBook, RuleScorer
 
 if TYPE_CHECKING:
-    from ..crypto.events import CryptoClassifier, CryptoSignal
+    from ..urgent.events import EventSignal
+    from ..urgent.filter import UrgentFilter
     from ..market.feedback import MarketFeedback
     from ..portfolio.matcher import PortfolioMatcher
 
 log = logging.getLogger(__name__)
 
-PUSH_SEVERITY = Severity.URGENT  # only crypto events and portfolio catastrophes reach it (docs/CRYPTO_URGENT.md)
+PUSH_SEVERITY = Severity.URGENT  # only market movers and portfolio catastrophes reach it (docs/URGENT_STUDY.md)
 CATASTROPHE_BONUS = 15  # bankruptcy, fraud, trading halt... (portfolio.events.CATASTROPHE)
 AI_WEIGHT = 0.75  # final score = 0.75 * AI importance + 0.25 * rule score
 FALLBACK_SUMMARY_CHARS = 350
@@ -36,7 +37,7 @@ class Decision:
 
     item_id: str
     title: str
-    outcome: str  # duplicate | same_event | stale | seed | filtered | below_threshold | rate_limited | merged | alert
+    outcome: str  # duplicate | same_event | stale | seed | filtered | below_threshold | ai_rejected | merged | alert
     score: int = 0
     severity: Severity = Severity.IGNORE
     reasons: list[str] = field(default_factory=list)
@@ -56,7 +57,7 @@ class Pipeline:
         dedup: Deduplicator | None = None,
         market: "MarketFeedback | None" = None,
         portfolio: "PortfolioMatcher | None" = None,
-        crypto: "CryptoClassifier | None" = None,
+        urgent: "UrgentFilter | None" = None,
         gate: UrgentGate | None = None,
         clock: Callable[[], datetime] | None = None,
     ):
@@ -71,7 +72,7 @@ class Pipeline:
         self.dedup = dedup or Deduplicator()
         self.market = market
         self.portfolio = portfolio
-        self.crypto = crypto
+        self.urgent = urgent
         self.gate = gate or UrgentGate(db)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._warm_up()
@@ -87,6 +88,18 @@ class Pipeline:
                 frozenset(row["tokens"].split()),
                 datetime.fromisoformat(row["fetched_at"]),
             )
+
+    def _signal_assets(self, signal: "EventSignal") -> list:
+        """The watched assets an urgent event can move, as price series for the feedback loop."""
+        from ..market.assets import Asset
+
+        out = []
+        for a in self.urgent.watched(signal.assets) if self.urgent is not None else []:
+            crypto = a.kind == "crypto"
+            out.append(Asset(id=f"U:{a.symbol}", label=a.symbol, provider=a.provider, symbol=a.ticker,
+                             kind="crypto" if crypto else "stock", delay_minutes=1 if crypto else 2,
+                             around_the_clock=crypto))
+        return out[:3]
 
     async def process(self, raw_items: Iterable[RawItem], *, seed: bool = False) -> tuple[list[Alert], list[Decision]]:
         prefs = self.prefs()
@@ -161,19 +174,29 @@ class Pipeline:
                     reasons.append(why)
             score = _clamp(rule_result.score + history_adjust)
             signal = None
-            if self.crypto is not None and prefs.crypto_enabled:
-                signal = self.crypto.classify(item.text, prefs.crypto_coins, official=item.official)
+            if self.urgent is not None and prefs.urgent_enabled:
+                # Levels 1 and 2: rules, then similarity to the headlines that moved prices in the study.
+                signal = self.urgent.evaluate(item.text, item.title, prefs.urgent_assets, official=item.official)
                 if signal is not None and self.market is not None:
-                    # Live feedback: crypto types that keep (not) moving prices gain (lose) up to ±15.
+                    # Live feedback: types that keep (not) moving prices gain (lose) up to ±15.
                     adjust, adjust_why = self.market.adjustment(signal.event_type, item.source_id)
                     if adjust:
                         signal.score = _clamp(signal.score + adjust)
                         signal.reasons.append(adjust_why)
-                if signal is not None and signal.score < self.crypto.important_threshold:
+                if signal is not None and signal.score < self.urgent.important_threshold:
                     signal = None
-            crypto_candidate = signal is not None and signal.can_be_urgent(prefs.crypto_urgent_threshold)
+            candidate = signal is not None and signal.can_be_urgent(prefs.urgent_event_threshold)
+            check = None
+            if candidate and self.ai is not None and prefs.ai_enabled and prefs.urgent_ai_verify:
+                # Level 3: the model sees the headline and a short excerpt and confirms the event.
+                check = await self.ai.verify_urgent(item, signal.type.label_uk, signal.assets, prefs)
+                self.metrics.inc("ai_cache_hits" if check and check.cached else "ai_verify_calls")
+                if check is not None and not check.urgent:
+                    candidate = False
+                    reasons.append(f"ai: not urgent ({check.reason})")
+                    self.metrics.inc("urgent_ai_rejected")
             ai_result = None
-            if self.ai is not None and prefs.ai_enabled and (score >= self.ai_min_rule_score or crypto_candidate):
+            if self.ai is not None and prefs.ai_enabled and score >= self.ai_min_rule_score and not candidate:
                 ai_result = await self.ai.assess(item, rule_result, prefs, len(result.cluster_sources))
                 self.metrics.inc("ai_cache_hits" if ai_result and ai_result.cached else "ai_calls")
             if ai_result is not None:
@@ -207,17 +230,17 @@ class Pipeline:
                         severity, score = p_severity, max(score, p_score)
             if signal is not None and channel != "portfolio":
                 event_type = signal.event_type
-                reasons.append("crypto " + ", ".join(signal.reasons) + f" -> {signal.score}")
+                reasons.append("urgent " + ", ".join(signal.reasons) + f" -> {signal.score}")
                 severity, score = max(severity, Severity.IMPORTANT), max(score, signal.score)
-                if crypto_candidate:
-                    channel, severity, why = "crypto", Severity.URGENT, crypto_reason(signal)
-                    gate_key, gate_coins = signal.key, signal.coins
+                if candidate:
+                    channel, severity, why = "market", Severity.URGENT, urgent_reason(signal)
+                    gate_key, gate_coins = signal.key, signal.assets
 
             merge_into = None
-            outcome = "alert"
-            if signal is not None and channel != "crypto" and channel != "portfolio":
+            outcome = "alert" if not (check is not None and not check.urgent) else "ai_rejected"
+            if signal is not None and channel != "market" and channel != "portfolio":
                 related = self.gate.merge_if_related(
-                    key=signal.key, event_type=signal.event_type, coins=signal.coins, tokens=item.tokens,
+                    key=signal.key, event_type=signal.event_type, coins=signal.assets, tokens=item.tokens,
                     line=f"{item.source_name}: {item.title}", now=now,
                     merge_window=timedelta(hours=prefs.urgent_merge_hours))
                 if related is not None:  # a follow-up of a pushed event: appended, never a new push
@@ -226,15 +249,10 @@ class Pipeline:
             if severity >= PUSH_SEVERITY and merge_into is None:
                 decision = self.gate.admit(
                     item_id=item.id, key=gate_key, event_type=event_type, coins=gate_coins, tokens=item.tokens,
-                    line=f"{item.source_name}: {item.title}", now=now, daily_limit=prefs.urgent_daily_limit,
-                    min_interval=timedelta(minutes=prefs.urgent_min_interval_minutes),
+                    line=f"{item.source_name}: {item.title}", now=now,
                     merge_window=timedelta(hours=prefs.urgent_merge_hours),
                 )
-                if decision.action == "limited":
-                    severity, outcome = Severity.IMPORTANT, "rate_limited"
-                    reasons.append(f"urgent gate: {decision.reason}")
-                    self.metrics.inc("urgent_rate_limited")
-                elif decision.action == "merge":
+                if decision.action == "merge":
                     merge_into, outcome = decision.target, "merged"
                     reasons.append(f"urgent gate: {decision.reason}")
             record(score, severity)
@@ -245,7 +263,8 @@ class Pipeline:
             )
             if self.market is not None:
                 try:
-                    self.market.track(item, event_type, severity, _ticker_assets(match))
+                    extra = _ticker_assets(match) or (self._signal_assets(signal) if signal is not None else [])
+                    self.market.track(item, event_type, severity, extra)
                 except Exception:  # the feedback loop must never block alerts
                     log.exception("reaction tracking failed")
             # Only urgent news arrive by themselves; everything else waits in the archive (/news).
@@ -259,7 +278,10 @@ class Pipeline:
                 continue
 
             topics = [t for t in (ai_result.topics if ai_result and ai_result.topics else enabled_topics)]
-            if ai_result is not None and ai_result.headline:
+            if check is not None and check.summary and channel == "market":
+                headline, summary, original = check.summary, "", False
+                affects, profile_impact = rule_result.affects, ""
+            elif ai_result is not None and ai_result.headline:
                 headline, summary, original = ai_result.headline, ai_result.summary, False
                 affects = ai_result.affects if not ai_result.affects.is_empty() else rule_result.affects
                 profile_impact = ai_result.profile_impact
@@ -291,8 +313,10 @@ class Pipeline:
                     portfolio=match,
                     channel=channel,
                     why=why,
-                    coins=list(gate_coins) if channel == "crypto" else [],
-                    label=signal.type.label_uk if channel == "crypto" and signal is not None else "",
+                    assets=list(gate_coins) if channel == "market" else [],
+                    label=signal.type.label_uk if channel == "market" and signal is not None else "",
+                    direction=dict(check.direction) if check is not None and channel == "market" else {},
+                    impact=check.impact if check is not None and channel == "market" else "",
                     merge_into=merge_into,
                 )
             )
@@ -304,19 +328,15 @@ class Pipeline:
         return alerts, decisions
 
 
-def crypto_reason(signal: "CryptoSignal") -> str:
-    """Why this crypto item is urgent: its type, and what such events did to prices before."""
+def urgent_reason(signal: "EventSignal") -> str:
+    """Why this item is urgent: its type, and what such events did to prices in the study."""
     parts = [f"«{signal.type.label_uk}»"]
     if signal.amount_usd >= 1e8:
         amount = signal.amount_usd
         parts.append(f"${amount / 1e9:.1f} млрд" if amount >= 1e9 else f"${amount / 1e6:.0f} млн")
-    text = "Чому терміново: " + ", ".join(parts) + f" ({', '.join(signal.coins)})."
-    h = signal.type.history
+    text = "Чому терміново: " + ", ".join(parts) + f" ({', '.join(signal.assets)})."
     if signal.type.why:
         text += " " + signal.type.why + " Це статистика минулого, не прогноз."
-    elif h.events:
-        text += (f" У дослідженні {h.period} такі події ({h.events}) рухали BTC за 1 год у медіані на "
-                 f"±{h.median_1h:.1f}%, різкий рух у {h.significant_share * 100:.0f}% випадків.")
     return text
 
 

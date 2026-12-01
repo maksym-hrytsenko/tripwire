@@ -1,12 +1,13 @@
-"""Hard limits for urgent pushes: a daily cap, a minimum interval, one message per event.
+"""One message per event: deduplication and merging of urgent pushes (no caps, no intervals).
 
-Every urgent candidate (crypto or portfolio) passes the gate before it becomes a push:
+Every urgent candidate (market event or portfolio catastrophe) passes the gate:
 
-- **merge**: the same event (same type and entity, or the same type and coins with similar wording) was
-  already pushed within `merge_hours`: the new source is appended to that message (edited, no new sound);
-- **limited**: the daily cap or the minimum interval is reached, or the same type and entity was pushed within
-  14 days (follow-ups and reposts days later): the item stays in the archive as «важливо»;
-- **push**: otherwise; the slot is taken at once, so two candidates in one poll cannot both pass.
+- **merge**: the same event was already pushed within `merge_hours`: the same type and entity (two sources
+  about one Fed cut), the same entity with similar wording (a withdrawal freeze, then the hack behind it),
+  the same type and assets with similar wording, or the same type and assets within 30 minutes (a burst:
+  the country-by-country lines of one tariff announcement). The new source is appended to that message (edited, no sound);
+- **push**: otherwise. A crisis with many different events gives many pushes: there is no daily cap and no
+  minimum interval (the user's decision; the reverse study showed that real movers come in bursts).
 
 The state lives in the kv table ("urgent_gate") and survives restarts.
 """
@@ -21,13 +22,14 @@ from ..storage.db import Database
 from .dedup import similarity
 
 KEY = "urgent_gate"
-KEEP = timedelta(days=15)
-REPEAT_WINDOW = timedelta(days=14)  # the same type and entity cannot be urgent again within this time
+KEEP = timedelta(days=3)  # longer than any merge window
+SIMILAR = 0.3  # token similarity that makes two headlines one event
+BURST = timedelta(minutes=30)  # the same type for the same assets within this time: one evolving event
 
 
 @dataclass
 class GateDecision:
-    action: str  # push | merge | limited
+    action: str  # push | merge
     reason: str = ""
     target: dict[str, Any] | None = None  # the earlier push a merge goes into
 
@@ -56,8 +58,6 @@ class UrgentGate:
         tokens: frozenset[str],
         line: str,
         now: datetime,
-        daily_limit: int,
-        min_interval: timedelta,
         merge_window: timedelta,
     ) -> GateDecision:
         sent = self._load(now)
@@ -66,14 +66,6 @@ class UrgentGate:
             record.setdefault("related", []).append(line)
             self._save(sent)
             return GateDecision("merge", "та сама подія вже надіслана", record)
-        if any(_same_entity(key, r["key"]) and now - datetime.fromisoformat(r["at"]) < REPEAT_WINDOW for r in sent):
-            return GateDecision("limited", "ця подія вже була протягом 14 днів")
-        day = [r for r in sent if now - datetime.fromisoformat(r["at"]) < timedelta(hours=24)]
-        if len(day) >= daily_limit:
-            return GateDecision("limited", f"денний ліміт {daily_limit} вичерпано")
-        if sent and now - max(datetime.fromisoformat(r["at"]) for r in sent) < min_interval:
-            minutes = int(min_interval.total_seconds() // 60)
-            return GateDecision("limited", f"мінімальний інтервал {minutes} хв")
         sent.append({"at": now.isoformat(), "item_id": item_id, "key": key, "event_type": event_type,
                      "coins": coins, "tokens": sorted(tokens), "message_id": None, "text": "", "related": []})
         self._save(sent)
@@ -87,14 +79,15 @@ class UrgentGate:
             age = now - datetime.fromisoformat(record["at"])
             if age > merge_window:
                 continue
-            if _same_entity(key, record["key"]):  # e.g. a withdrawal freeze, then the hack behind it
+            similar = similarity(tokens, frozenset(record["tokens"]))
+            if record["key"] == key and _same_entity(key, record["key"]):
+                return record  # same type and entity: two sources about one event
+            if _same_entity(key, record["key"]) and similar >= SIMILAR / 2:
+                return record  # e.g. a withdrawal freeze, then the hack behind it
+            if record["event_type"] == event_type and set(coins) & set(record["coins"]) and similar >= SIMILAR:
                 return record
-            if record["event_type"] != event_type:
-                continue
-            same_entity = False
-            similar = bool(set(coins) & set(record["coins"])) and similarity(tokens, frozenset(record["tokens"])) >= 0.3
-            if same_entity or similar:
-                return record
+            if record["event_type"] == event_type and age <= BURST and set(coins) & set(record["coins"]):
+                return record  # a burst: "20% on the EU", "34% on China"... minutes after "reciprocal tariffs"
         return None
 
     def merge_if_related(self, *, key: str, event_type: str, coins: list[str], tokens: frozenset[str], line: str,

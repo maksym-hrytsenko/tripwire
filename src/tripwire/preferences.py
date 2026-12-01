@@ -21,6 +21,10 @@ def parse_hhmm(value: str) -> time:
     return time(int(match.group(1)), int(match.group(2)))
 
 
+DEFAULT_URGENT_ASSETS = ("BTC", "ETH", "NVDA")
+ASSET_SPEC = re.compile(r"[A-Z0-9.\-]{1,12}(:(crypto|stock))?")
+
+
 @dataclass
 class Preferences:
     urgent_threshold: int = 80
@@ -53,12 +57,12 @@ class Preferences:
     report_reminder_repeat_day: int = 10
     report_reminder_time: str = "10:00"
     report_reminder_max: int = 3
-    # Urgent pushes (docs/CRYPTO_URGENT.md): only events that move the watched coins at once.
-    crypto_enabled: bool = True
-    crypto_coins: list[str] = field(default_factory=lambda: ["BTC", "ETH"])
-    crypto_urgent_threshold: int = 80
-    urgent_daily_limit: int = 2  # pushes per rolling 24 hours, crypto and portfolio together
-    urgent_min_interval_minutes: int = 120
+    # Urgent pushes (docs/URGENT_STUDY.md): only events of the kinds that sharply moved the watched assets.
+    # No daily cap or interval: in a crisis every new event arrives; only the same event is merged.
+    urgent_enabled: bool = True
+    urgent_assets: list[str] = field(default_factory=lambda: list(DEFAULT_URGENT_ASSETS))  # "BTC", "SOL:crypto"
+    urgent_event_threshold: int = 75  # filter score (rules + similarity) for an urgent candidate
+    urgent_ai_verify: bool = True  # the model confirms candidates (when AI is on and a key is set)
     urgent_merge_hours: int = 6  # a related item within this time is appended to the earlier message
     # Portfolio news push only for a catastrophe at a large direct holding, with the reason in the message.
     portfolio_push_enabled: bool = True
@@ -142,18 +146,14 @@ class Preferences:
         if not 1 <= self.report_reminder_max <= 6:
             raise ValueError("report_reminder_max must be 1..6")
         parse_hhmm(self.report_reminder_time)
-        if not 0 <= self.crypto_urgent_threshold <= 100 or not 0 <= self.portfolio_push_threshold <= 100:
-            raise ValueError("crypto and portfolio push thresholds must be within 0..100")
-        if not 0 <= self.urgent_daily_limit <= 10:
-            raise ValueError("urgent_daily_limit must be 0..10")
-        if not 0 <= self.urgent_min_interval_minutes <= 24 * 60:
-            raise ValueError("urgent_min_interval_minutes must be 0..1440")
+        if not 0 <= self.urgent_event_threshold <= 100 or not 0 <= self.portfolio_push_threshold <= 100:
+            raise ValueError("urgent and portfolio push thresholds must be within 0..100")
         if not 0 <= self.urgent_merge_hours <= 48:
             raise ValueError("urgent_merge_hours must be 0..48")
         if not 0 <= self.portfolio_push_min_weight <= 100:
             raise ValueError("portfolio_push_min_weight must be 0..100")
-        if not all(isinstance(c, str) and re.fullmatch(r"[A-Z0-9]{2,10}", c) for c in self.crypto_coins):
-            raise ValueError("crypto_coins must be tickers like BTC, ETH")
+        if not all(isinstance(c, str) and ASSET_SPEC.fullmatch(c) for c in self.urgent_assets):
+            raise ValueError("urgent_assets must be tickers like BTC, NVDA or SOL:crypto")
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -161,6 +161,12 @@ class Preferences:
     @classmethod
     def from_dict(cls, data: dict) -> "Preferences":
         known = {f.name for f in fields(cls)}
+        data = dict(data)
+        # Settings saved by the previous version (crypto-only filter with daily limits).
+        if "urgent_assets" not in data and "crypto_coins" in data:
+            data["urgent_assets"] = list(dict.fromkeys([*data["crypto_coins"], *DEFAULT_URGENT_ASSETS]))
+        if "urgent_enabled" not in data and "crypto_enabled" in data:
+            data["urgent_enabled"] = data["crypto_enabled"]
         prefs = cls(**{k: v for k, v in data.items() if k in known})
         prefs.validate()
         return prefs
@@ -199,22 +205,16 @@ class Preferences:
         for key in ("enabled", "day", "repeat_day", "time", "max"):
             if key in rr:
                 data[f"report_reminder_{key}"] = rr[key]
-        crypto = raw.get("crypto", {})
+        urgent = raw.get("urgent", {})
         for key, field_name in (
-            ("enabled", "crypto_enabled"),
-            ("coins", "crypto_coins"),
-            ("urgent_threshold", "crypto_urgent_threshold"),
-        ):
-            if key in crypto:
-                data[field_name] = crypto[key]
-        limits = raw.get("urgent_limits", {})
-        for key, field_name in (
-            ("daily", "urgent_daily_limit"),
-            ("min_interval_minutes", "urgent_min_interval_minutes"),
+            ("enabled", "urgent_enabled"),
+            ("assets", "urgent_assets"),
+            ("threshold", "urgent_event_threshold"),
+            ("ai_verify", "urgent_ai_verify"),
             ("merge_hours", "urgent_merge_hours"),
         ):
-            if key in limits:
-                data[field_name] = limits[key]
+            if key in urgent:
+                data[field_name] = urgent[key]
         for key, field_name in (
             ("push_enabled", "portfolio_push_enabled"),
             ("push_threshold", "portfolio_push_threshold"),

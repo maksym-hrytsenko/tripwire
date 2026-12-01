@@ -12,18 +12,15 @@ urgent_threshold = 80       # score >= this: 🔴 in the archive
 important_threshold = 55    # score >= this: 🟠 in the archive
 min_severity = "urgent"
 
-[crypto]
-# The only news pushed by themselves: events that historically moved these coins at once and strongly
-# (docs/CRYPTO_URGENT.md). Change in the bot: /crypto.
+[urgent]
+# The only news pushed by themselves: events of the kinds that sharply moved these assets in the reverse
+# study (docs/URGENT_STUDY.md). Change in the bot: /urgent. No daily cap or interval: in a crisis every new
+# event arrives; another source about the same event only edits the first message.
 enabled = true
-coins = ["BTC", "ETH"]
-urgent_threshold = 80       # crypto event score >= this: 🔴 urgent, with sound
-
-[urgent_limits]
-# Hard limits for every urgent push (crypto and portfolio together).
-daily = 2                   # at most this many per rolling 24 hours; the rest stays in /news as 🟠
-min_interval_minutes = 120  # at least this long between two pushes
-merge_hours = 6             # another source about the same event within this time edits the first message
+assets = ["BTC", "ETH", "NVDA"]  # known ones in src/tripwire/data/urgent.toml; others as "SOL:crypto" or "AAPL"
+threshold = 75              # filter score (rules + similarity to past movers) for an urgent candidate
+ai_verify = true            # the model confirms candidates and writes a short version (with ANTHROPIC_API_KEY)
+merge_hours = 6             # another source or a follow-up within this time edits the first message
 
 [quiet_hours]
 enabled = true

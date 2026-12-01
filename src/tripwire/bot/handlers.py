@@ -20,7 +20,7 @@ from . import texts
 from .portfolio_commands import PortfolioCommands
 from .broker_commands import BrokerCommands
 from .chart_commands import ChartCommands
-from .crypto_commands import CryptoCommands
+from .urgent_commands import UrgentCommands
 from .news_commands import NewsCommands
 from .tax_commands import TaxCommands
 
@@ -52,7 +52,7 @@ class Reply:
         return {"inline_keyboard": [[button(label, data) for label, data in row] for row in self.keyboard]}
 
 
-class BotController(BrokerCommands, ChartCommands, CryptoCommands, NewsCommands, PortfolioCommands, TaxCommands):
+class BotController(BrokerCommands, ChartCommands, UrgentCommands, NewsCommands, PortfolioCommands, TaxCommands):
     def __init__(
         self,
         *,
@@ -76,7 +76,7 @@ class BotController(BrokerCommands, ChartCommands, CryptoCommands, NewsCommands,
         charts: Any = None,
         news: Any = None,
         translator: Any = None,
-        crypto: Any = None,
+        urgent: Any = None,
     ):
         self.telegram = telegram
         self.owner_id = owner_id
@@ -98,7 +98,7 @@ class BotController(BrokerCommands, ChartCommands, CryptoCommands, NewsCommands,
         self.charts = charts  # charts.service.ChartService or None
         self.news = news  # news.archive.NewsArchive or None
         self.translator = translator  # news.translate.Translator or None (no API key)
-        self.crypto = crypto  # crypto.events.CryptoClassifier: what can be urgent
+        self.urgent = urgent  # urgent.filter.UrgentFilter: what can be urgent
 
     # --- update dispatch ---------------------------------------------------
 
@@ -173,7 +173,9 @@ class BotController(BrokerCommands, ChartCommands, CryptoCommands, NewsCommands,
         return Reply(texts.START)
 
     def cmd_help(self, args: str) -> Reply:
-        return Reply(texts.HELP)
+        """The help names the urgent types of the loaded rules, so it always matches what the filter does."""
+        labels = [t.label_uk.lower() for t in self.urgent.types.values() if t.urgent] if self.urgent else []
+        return Reply(texts.HELP.replace("{urgent_types}", esc(", ".join(labels)) or "—"))
 
     def cmd_settings(self, args: str) -> Reply:
         return self.settings_view()
@@ -186,8 +188,8 @@ class BotController(BrokerCommands, ChartCommands, CryptoCommands, NewsCommands,
         text = (
             "<b>⚙️ Налаштування</b>\n\n"
             f"Стан: {'⏸ на паузі' if p.paused else '▶️ працює'}\n"
-            f"Термінові: криптоподії для {esc(', '.join(p.crypto_coins))}, поріг {p.crypto_urgent_threshold}, "
-            f"≤ {p.urgent_daily_limit} на добу (/crypto)\n"
+            f"Термінові: події, що рухають {esc(', '.join(p.urgent_assets))}, поріг {p.urgent_event_threshold}, "
+            f"без лімітів кількості (/urgent)\n"
             f"Архів /news: 🔴 ≥ {p.urgent_threshold}, 🟠 ≥ {p.important_threshold} (/thresholds)\n"
             f"Тихі години: {quiet} (терміново: {urgent_mode})\n"
             f"Мова: {p.lang}\n"
@@ -201,7 +203,7 @@ class BotController(BrokerCommands, ChartCommands, CryptoCommands, NewsCommands,
             f"Нотатки: {esc(p.notes) or '—'}"
         )
         keyboard = [
-            [("₿ Термінові", "menu:crypto"), ("🗂 Теми", "menu:topics"), ("📡 Джерела", "menu:sources")],
+            [("⚡ Термінові", "menu:urgent"), ("🗂 Теми", "menu:topics"), ("📡 Джерела", "menu:sources")],
             [("🌙 Тихі години вкл/викл", "toggle:quiet"), ("🌐 Мова", "menu:lang")],
             [("▶️ Відновити" if p.paused else "⏸ Пауза", "toggle:pause"), ("🤖 ШІ вкл/викл", "toggle:ai")],
         ]
@@ -212,7 +214,7 @@ class BotController(BrokerCommands, ChartCommands, CryptoCommands, NewsCommands,
             p = self.prefs.current
             return Reply(
                 f"Пороги архіву: 🔴 ≥ <b>{p.urgent_threshold}</b>, 🟠 ≥ <b>{p.important_threshold}</b>.\n"
-                "Змінити: /thresholds 80 55\n\n" + texts.THRESHOLDS_EXPLAINED.format(crypto=p.crypto_urgent_threshold)
+                "Змінити: /thresholds 80 55\n\n" + texts.THRESHOLDS_EXPLAINED.format(urgent=p.urgent_event_threshold)
             )
         parts = args.replace(",", " ").split()
         if len(parts) != 2 or not all(x.isdigit() for x in parts):
@@ -223,7 +225,7 @@ class BotController(BrokerCommands, ChartCommands, CryptoCommands, NewsCommands,
             p.urgent_threshold, p.important_threshold = urgent, important
 
         self.prefs.update(change)
-        return Reply(f"{texts.SAVED} Архів: 🔴 ≥ {urgent}, 🟠 ≥ {important}. Поріг термінових сповіщень: /crypto threshold")
+        return Reply(f"{texts.SAVED} Архів: 🔴 ≥ {urgent}, 🟠 ≥ {important}. Поріг термінових сповіщень: /urgent threshold")
 
     def cmd_level(self, args: str) -> Reply:
         return Reply(texts.LEVEL_FIXED)
@@ -468,8 +470,8 @@ class BotController(BrokerCommands, ChartCommands, CryptoCommands, NewsCommands,
         if kind == "nt" and self.news is not None:
             return self.topics_page(data)
         if kind == "menu":
-            if value == "crypto":
-                return self.cmd_crypto("")
+            if value in ("urgent", "crypto"):
+                return self.cmd_urgent("")
             return {"topics": self.topics_view, "sources": self.sources_view, "settings": self.settings_view}.get(
                 value, self.settings_view
             )() if value != "lang" else self.cmd_lang("")

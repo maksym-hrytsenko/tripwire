@@ -18,10 +18,10 @@ NOW = datetime.now(timezone.utc)
 
 def fill(db, rules, prefs):
     """Scored items: a crypto event (pushed), tariffs and ECB (important), info earnings; one is 30 hours old."""
-    from tripwire.crypto.events import CryptoClassifier
+    from tripwire.urgent.filter import UrgentFilter
 
-    prefs.crypto_urgent_threshold = 75
-    pipeline = Pipeline(db, rules, lambda: prefs, crypto=CryptoClassifier.load())
+    prefs.urgent_event_threshold = 75
+    pipeline = Pipeline(db, rules, lambda: prefs, urgent=UrgentFilter.load())
     items = [
         raw("BREAKING: Kraken halts all withdrawals and files for bankruptcy", source="coindesk"),
         raw("National Bank of Ukraine raises key policy rate to 17%, tightens hryvnia FX rules", source="tg_nbu",
@@ -160,6 +160,6 @@ def test_bot_news_pages_filters_and_translate(db, rules, prefs):
     assert tg.sent[-1][1].startswith("🌐 <b>Заголовок</b>")
     assert tg.sent[-1][2]["inline_keyboard"][0][0]["callback_data"].startswith("trf:")
     assert "лише 🔴 термінові" in run(bot.handle_command("/level important")).text
-    assert "криптоподії" in run(bot.handle_command("/level important")).text
+    assert "різко рухали" in run(bot.handle_command("/level important")).text
     run(bot.handle_command("/translate cs"))
     assert bot.prefs.current.translate_lang == "cs"

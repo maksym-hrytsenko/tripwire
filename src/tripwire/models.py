@@ -152,8 +152,10 @@ class Alert:
     event_type: str = ""  # primary rule topic (or "portfolio:<kind>"), used by the market feedback loop
     history: Any = None  # market.stats.HistoryHint: how similar events moved markets before
     portfolio: Any = None  # portfolio.matcher.PortfolioMatch when the item touches your holdings
-    channel: str = "general"  # crypto | portfolio: what made it urgent (portfolio has its own quiet hours)
+    channel: str = "general"  # market | portfolio: what made it urgent (portfolio has its own quiet hours)
     why: str = ""  # the explicit reason an item is urgent, shown in the message
-    coins: list[str] = field(default_factory=list)  # watched coins a crypto event touches
-    label: str = ""  # the crypto event type, shown in the header
+    assets: list[str] = field(default_factory=list)  # watched assets an urgent market event can move
+    label: str = ""  # the urgent event type, shown in the header
+    direction: dict[str, str] = field(default_factory=dict)  # asset -> up | down | unclear (from the model)
+    impact: str = ""  # high | medium | low (from the model)
     merge_into: Any = None  # pipeline.gate record: append to that earlier message instead of a new one

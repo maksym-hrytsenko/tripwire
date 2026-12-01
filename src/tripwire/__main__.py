@@ -70,12 +70,12 @@ async def _simulate(args: argparse.Namespace) -> int:
     # The example portfolio keeps the expected outcomes deterministic; --portfolio tries your own.
     portfolio = Portfolio.from_file(Path(args.portfolio or "config/portfolio.example.toml"))
     prefs.portfolio_quiet_enabled = False
-    # Here the scenarios check what is urgent; the hard limits have their own timeline: simulate-urgent.
-    prefs.urgent_daily_limit, prefs.urgent_min_interval_minutes, prefs.urgent_merge_hours = 10, 0, 0
-    from .crypto.events import CryptoClassifier
+    # Here the scenarios check what is urgent; merging has its own timeline: simulate-urgent.
+    prefs.urgent_merge_hours = 0
+    from .urgent.filter import UrgentFilter
 
     pipeline = Pipeline(db, rules, lambda: prefs, ai=ai, ai_min_rule_score=settings.ai_min_rule_score,
-                        portfolio=PortfolioMatcher(lambda: portfolio), crypto=CryptoClassifier.load())
+                        portfolio=PortfolioMatcher(lambda: portfolio), urgent=UrgentFilter.load())
     scenarios = load_scenarios(Path(args.scenarios) if args.scenarios else None)
     now = datetime.now(timezone.utc)
     raw = [type(s.item)(**{**s.item.__dict__, "published_at": now}) for s in scenarios]
@@ -119,8 +119,8 @@ async def _simulate(args: argparse.Namespace) -> int:
 
 
 def cmd_simulate_urgent(args: argparse.Namespace) -> int:
-    """A timeline of events through the real pipeline and urgent gate (limits, dedup, merging), offline."""
-    from .crypto.simulation import START, load_steps, simulate
+    """A timeline of events through the real pipeline and urgent gate (dedup, merging), offline."""
+    from .urgent.simulation import START, load_steps, simulate
     from .preferences import Preferences
 
     settings = load_settings(require_telegram=False)
@@ -128,9 +128,9 @@ def cmd_simulate_urgent(args: argparse.Namespace) -> int:
     prefs = Preferences.from_profile_file(settings.profile_file)
     steps = load_steps(Path(args.scenarios) if args.scenarios else None)
     results = asyncio.run(simulate(steps, prefs))
-    print(f"Ліміти: {prefs.urgent_daily_limit} на 24 год, інтервал {prefs.urgent_min_interval_minutes} хв, "
-          f"об'єднання {prefs.urgent_merge_hours} год, поріг {prefs.crypto_urgent_threshold}\n")
-    marks = {"push": "🔴 надіслано", "merge": "➕ дописано", "limited": "⛔ ліміт → 🟠", "archive": "🗄 архів"}
+    print(f"Активи: {', '.join(prefs.urgent_assets)} · поріг {prefs.urgent_event_threshold} · "
+          f"об'єднання {prefs.urgent_merge_hours} год · без лімітів кількості\n")
+    marks = {"push": "🔴 надіслано", "merge": "➕ дописано", "archive": "🗄 архів"}
     wrong = 0
     for r in results:
         wrong += not r.ok
@@ -348,95 +348,6 @@ def cmd_broker(args: argparse.Namespace) -> int:
     return status
 
 
-def _research_items(root: Path, *, include_month: bool = False):
-    from .crypto import history
-
-    items = []
-    arctic = sorted(root.glob("arctic*.jsonl"))
-    if arctic:
-        items += history.load_arctic(arctic)
-    if (root / "fed.json").exists():
-        items += history.load_fed(root / "fed.json")
-    if (root / "hacks.json").exists():
-        items += history.load_hacks(root / "hacks.json")
-    if include_month and (root / "cointelegraph.jsonl").exists():
-        items += history.load_cointelegraph(root / "cointelegraph.jsonl")
-    return sorted(items, key=lambda i: i.at)
-
-
-def cmd_crypto_research(args: argparse.Namespace) -> int:
-    """The study behind the urgent filter (docs/CRYPTO_URGENT.md). Public data only, no keys."""
-    from datetime import timedelta
-
-    from .crypto import history, research
-    from .crypto.events import CryptoClassifier
-
-    root = Path(args.data)
-    coins = [c.strip().upper() for c in args.coins.split(",")]
-    classifier = CryptoClassifier.load()
-    setup_logging("INFO" if args.action == "fetch" else "WARNING", "text", [])
-    if args.action == "fetch":
-        until = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-        months = []
-        cursor = until - timedelta(days=365)
-        while cursor <= until:
-            months.append(cursor.strftime("%Y-%m"))
-            cursor += timedelta(days=31)
-        asyncio.run(history.fetch_all(root, coins, until=until, cointelegraph_months=sorted(set(months)),
-                                      full_from=research.utc(2025, 1, 1)))
-        return 0
-    series = research.load_series(root, coins)
-    if not series:
-        print(f"no price series in {root}: run `tripwire crypto-research fetch` first", file=sys.stderr)
-        return 1
-    labels = {t.id: t.label_uk for t in classifier.types.values()} | {"none": "не криптоподія"}
-    if args.action == "analyze":
-        result = research.analyze(_research_items(root), series, classifier, coins, random_samples=args.samples)
-        out = research.tables(result, args.threshold)
-        print("## За типами подій\n\n" + research.markdown(out["types"], labels))
-        print("\n## Фільтр\n\n" + research.markdown(out["filter"]))
-        print("\n## За джерелами\n\n" + research.markdown(out["sources"]))
-        print("\n## Тип × джерело (від 3 подій)\n\n" + research.markdown(out["type_source"], labels))
-        rows = sorted(result["rows"], key=lambda r: -max((abs(z) for c in r.z.values() for z in c.values()), default=0))
-        print("\n## Найсильніші рухи (|z| за 5 хв/1 год)\n")
-        for r in rows[: args.top]:
-            btc = r.moves.get("BTC", {})
-            print(f"- {r.item.at:%Y-%m-%d %H:%M} · {labels.get(r.type_id, r.type_id)} · BTC 1 год "
-                  f"{btc.get('1h', 0):+.2f}% · {r.item.title[:90]}")
-        return 0
-    # backtest
-    items = _research_items(root)
-    end = max(i.at for i in items if i.source == "reddit") if any(i.source == "reddit" for i in items) else \
-        max(i.at for i in items)
-    # Day-precision hack records are not a live news source: the bot learns about hacks from the news.
-    stream = [i for i in items if i.at >= end - timedelta(days=round(args.months * 30.4)) and i.precision == "minute"]
-    pushes, candidates, limited = research.backtest(
-        stream, classifier, coins=coins, threshold=args.threshold,
-        daily_limit=args.limit, min_interval=timedelta(minutes=args.interval),
-        merge_window=timedelta(hours=args.merge), series=series)
-    print(f"Потік: Reddit r/CryptoCurrency (усі пости з флером новин) і ФРС; кінець {end:%Y-%m-%d}, "
-          f"заголовків за {args.months} міс.: {len(stream)}")
-    print(f"Кандидатів: {candidates}, обмежено лімітами: {limited}, надіслано б: {len(pushes)}")
-    for months in sorted({3, 6, 12, args.months}):
-        since = end - timedelta(days=round(months * 30.4))
-        chosen = [p for p in pushes if p.at >= since]
-        print(f"  за {months} міс.: {len(chosen)} ({len(chosen) / months:.1f} на місяць)")
-    print("\n| Дата (UTC) | Тип | Оцінка | BTC за 1 год до | BTC 1 год | ETH 1 год | BTC 24 год | Різкий рух | Заголовок |\n"
-          "|---|---|---|---|---|---|---|---|---|")
-    for p in pushes:
-        mv = lambda v: "—" if v is None else f"{v:+.2f}%"
-        sharp = "—" if p.sharp is None else ("так" if p.sharp else "ні")
-        merged = f" (+{p.merged})" if p.merged else ""
-        print(f"| {p.at:%Y-%m-%d %H:%M} | {labels.get(p.type_id, p.type_id)} | {p.score}{merged} | {mv(p.btc_before)} | "
-              f"{mv(p.btc_1h)} | {mv(p.eth_1h)} | {mv(p.btc_24h)} | {sharp} | {p.title[:80].replace('|', '/')} |")
-    month_items = [i for i in _research_items(root, include_month=True) if i.source == "cointelegraph"]
-    if month_items:
-        print("\nCointelegraph (усі статті, точність до місяця): різні події, що пройшли б поріг (до лімітів)")
-        for month, titles in research.month_candidates(month_items, classifier, coins, args.threshold).items():
-            print(f"  {month}: {len(titles)}" + "".join(f"\n    - {t[:100]}" for t in titles[:8]))
-    return 0
-
-
 def cmd_keygen(args: argparse.Namespace) -> int:
     from .private import generate_key
 
@@ -478,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     simm.add_argument("--rows", type=int, default=30, help="how many measurements to print")
     simm.set_defaults(func=cmd_simulate_market)
 
-    simu = sub.add_parser("simulate-urgent", help="timeline of crypto events through the urgent filter and limits")
+    simu = sub.add_parser("simulate-urgent", help="timeline of events through the urgent filter, deduplication and merging")
     simu.add_argument("--scenarios", help="JSON file with steps (minutes, title, source, official, expect)")
     simu.add_argument("--strict", action="store_true", help="exit 1 if outcomes differ from expectations")
     simu.set_defaults(func=cmd_simulate_urgent)
@@ -503,19 +414,6 @@ def main(argv: list[str] | None = None) -> int:
     broker.add_argument("--yes", action="store_true", help="write without asking (after reading the preview)")
     broker.add_argument("--dry-run", action="store_true", help="parse and check only, in memory")
     broker.set_defaults(func=cmd_broker)
-
-    cr = sub.add_parser("crypto-research", help="study which news move BTC/ETH and backtest the urgent filter")
-    cr.add_argument("action", choices=["fetch", "analyze", "backtest"])
-    cr.add_argument("--data", default="data/research", help="folder for the downloaded history (not committed)")
-    cr.add_argument("--coins", default="BTC,ETH")
-    cr.add_argument("--samples", type=int, default=3000, help="random moments for the noise baseline")
-    cr.add_argument("--top", type=int, default=25, help="how many of the strongest moves to list")
-    cr.add_argument("--threshold", type=int, default=80)
-    cr.add_argument("--limit", type=int, default=2, help="urgent pushes per 24 hours")
-    cr.add_argument("--interval", type=int, default=120, help="minutes between pushes")
-    cr.add_argument("--merge", type=int, default=6, help="hours within which related items are merged")
-    cr.add_argument("--months", type=int, default=12, help="backtest period, months back from the end of the data")
-    cr.set_defaults(func=cmd_crypto_research)
 
     keygen = sub.add_parser("keygen", help="print a new PRIVATE_DATA_KEY for the encrypted portfolio and tax data")
     keygen.set_defaults(func=cmd_keygen)

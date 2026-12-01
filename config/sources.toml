@@ -227,7 +227,7 @@ channel = "financialjuice"
 interval = 20
 weight = 1.0
 
-# --- Crypto: the only news that can be urgent (docs/CRYPTO_URGENT.md) -------------
+# --- Crypto news (urgent ones: docs/URGENT_STUDY.md) ------------------------------
 
 [[source]]
 id = "coindesk"

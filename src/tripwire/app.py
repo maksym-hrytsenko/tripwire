@@ -26,7 +26,7 @@ from .news.translate import Translator
 from .bot.tax_commands import format_reminders
 from .bot.texts import COMMANDS
 from .config import Settings
-from .crypto.events import CryptoClassifier
+from .urgent.filter import UrgentFilter
 from .delivery.notifier import Notifier
 from .delivery.telegram import TelegramClient, TelegramError
 from .market.assets import AssetCatalog
@@ -124,7 +124,7 @@ class App:
                 headline_only=settings.ai_input == "headline",
             )
         self.market = self._build_market() if settings.market_enabled else None
-        self.crypto = CryptoClassifier.load(settings.crypto_rules_file)
+        self.urgent = UrgentFilter.load(settings.urgent_rules_file)
         self.pipeline = Pipeline(
             self.db,
             self.rules,
@@ -135,7 +135,7 @@ class App:
             metrics=self.metrics,
             market=self.market,
             portfolio=PortfolioMatcher(self.portfolio.portfolio) if self.portfolio else None,
-            crypto=self.crypto,
+            urgent=self.urgent,
         )
         self.notifier = Notifier(
             self.telegram, settings.owner_id, self.rules, lambda: self.prefs.current, self.db,
@@ -168,7 +168,7 @@ class App:
             charts=self.charts,
             news=self.news,
             translator=self.translator,
-            crypto=self.crypto,
+            urgent=self.urgent,
         )
         self.health = HealthServer(settings.health_host, settings.health_port, self.health_status, self.metrics.render)
         self._stop = asyncio.Event()

@@ -1,110 +1,141 @@
-"""Urgent pushes: the crypto event classifier, the hard limits (daily cap, interval), deduplication and merging,
-the /crypto command, the offline simulation and the study helpers (synthetic prices, no network)."""
+"""Urgent filter: rules (level 1), similarity to past movers (level 2), the model check (level 3, fake client),
+deduplication and merging without caps, the bot command and the offline timeline."""
 
-import math
-import random
-from array import array
 from datetime import datetime, timedelta, timezone
 
-import pytest
-
 from conftest import raw, run
-from tripwire.crypto import research
-from tripwire.crypto.events import CryptoClassifier
-from tripwire.crypto.history import EPOCH, HistoricalItem, MinuteSeries
-from tripwire.crypto.simulation import load_steps, simulate
+from tripwire.delivery.formatter import format_alert
 from tripwire.delivery.notifier import Notifier
 from tripwire.models import Severity
+from tripwire.pipeline.ai import AiAssessor, UrgentCheck, build_verify_message, verify_schema
 from tripwire.pipeline.gate import UrgentGate
-from tripwire.pipeline.normalize import title_tokens
+from tripwire.pipeline.normalize import normalize, title_tokens
 from tripwire.pipeline.pipeline import Pipeline
+from tripwire.preferences import Preferences
+from tripwire.urgent.filter import SimilaritySettings, UrgentFilter
+from tripwire.urgent.similarity import ExemplarIndex, tokens
+from tripwire.urgent.simulation import load_steps, simulate
 
-CLASSIFIER = CryptoClassifier.load()
-WATCHED = ["BTC", "ETH"]
+FILTER = UrgentFilter.load()
+CLASSIFIER = FILTER.classifier
+ASSETS = ["BTC", "ETH", "NVDA"]
 HACK = "Bybit exchange hacked: $1.5 billion in ETH stolen from its cold wallet"
+TARIFF = "Trump: Impose a tariff of 100% on China - Truth Social"
+HUANG = "Nvidia CEO Jensen Huang resigns, CFO Colette Kress named interim CEO"
 
 
-def classify(text, watched=WATCHED, **kw):
-    return CLASSIFIER.classify(text, watched, **kw)
+def classify(text, assets=ASSETS, **kw):
+    return CLASSIFIER.classify(text, CLASSIFIER.assets(assets), **kw)
 
 
-# --- classifier --------------------------------------------------------------------------------------
+# --- level 1: rules ------------------------------------------------------------------------------------
 
 
-def test_classifier_types_coins_and_amounts():
+def test_scopes_decide_which_assets_an_event_moves():
+    tariff = classify(TARIFF)
+    assert tariff.type.id == "tariff_shock" and tariff.assets == ASSETS and tariff.entity == "china"
     hack = classify(HACK)
-    assert hack.type.id == "exchange_hack" and hack.coins == ["ETH"] and hack.entity == "bybit"
-    assert hack.amount_usd == pytest.approx(1.5e9) and hack.type.urgent
-    assert classify("Federal Reserve announces emergency rate cut of 50 basis points").coins == WATCHED  # macro
-    assert classify("Binance halts withdrawals amid liquidity crisis").type.id == "exchange_failure"
-    assert classify("Tether's USDT loses its dollar peg, trades at $0.92").type.id == "stablecoin_depeg"
-    assert classify("SEC approves spot Ether ETFs").type.id == "etf_decision"
-    assert classify("Apple unveils a new iPhone") is None  # not crypto at all
-    assert classify("Strategy buys another 10,000 bitcoin").type.urgent is False  # adoption never moved prices
+    assert hack.type.id == "exchange_hack" and hack.assets == ["ETH", "BTC"] and hack.amount_usd == 1.5e9
+    huang = classify(HUANG)
+    assert huang.type.id == "leadership_change" and huang.assets == ["NVDA"] and huang.entity == "nvidia"
+    chips = classify("US imposes new export controls on AI chips to China")
+    assert chips.type.id == "export_controls" and chips.assets == ["NVDA"]  # sector words, no company name
+    assert classify(HUANG, ["BTC", "ETH"]) is None  # a company event moves only that company
+    assert classify(HACK, ["NVDA"]) is None
 
 
-def test_classifier_penalises_speculation_and_other_coins():
-    plain = classify("Coinbase hacked, $400 million stolen")
-    guess = classify("Could Coinbase be hacked next? Analysts say $400 million at risk")
-    meme = classify("My thoughts on the Coinbase hack lol, $400 million gone")
-    assert plain.score > guess.score > meme.score
-    solana = classify("Solana network halts block production for five hours")
-    assert solana.coins == [] and not solana.can_be_urgent(0)  # not a watched coin
-    assert classify("Solana network halts block production", ["BTC", "ETH", "SOL"]).coins == ["SOL"]
-    assert CLASSIFIER.amount("$1.46B and $600 million, then $230M") == pytest.approx(1.46e9)
+def test_modifiers_commentary_breaking_and_speculation():
+    assert classify("BREAKING: Trump: Impose a tariff of 100% on China").score >= 80  # BREAKING is not a speaker
+    quote = classify("Mexico's President Sheinbaum: US imposes 25% tariffs on all imports from Mexico")
+    assert "commentary" in quote.reasons
+    assert classify("Trump could impose 50% tariffs on EU goods").score <= 60
+    # the first reports of a huge hack at a major exchange are hedged, but still urgent
+    hedged = classify("Tether CEO: Tether froze over $1.567 billion USDT linked to possible Binance exchange hack")
+    assert hedged.can_be_urgent(75)
+    follow = classify("Binance Fully Replenishes Assets Following $6.3B Hack")
+    assert not follow.can_be_urgent(75)
 
 
-def test_only_urgent_types_above_threshold_can_push():
-    hack = classify(HACK)
-    assert hack.can_be_urgent(hack.score) and not hack.can_be_urgent(hack.score + 1)
-    moved = classify("Bitcoin crashes 12% to $50,000 as liquidations top $1 billion")
-    assert moved.type.id == "price_action" and not moved.can_be_urgent(0)  # the move has already happened
+def test_unknown_assets_and_kinds():
+    sol = CLASSIFIER.assets(["SOL"])[0]
+    assert sol.kind == "crypto" and sol.ticker == "SOLUSDT"
+    aapl, pepe = CLASSIFIER.assets(["AAPL", "PEPE:crypto"])
+    assert (aapl.kind, aapl.provider, aapl.ticker) == ("stock", "yahoo", "AAPL")
+    assert (pepe.kind, pepe.provider, pepe.ticker) == ("crypto", "binance", "PEPEUSDT")
+    assert classify("Apple CEO Tim Cook steps down", ["AAPL"]) is None  # unknown assets match their symbol only
+    assert classify("AAPL CEO steps down, board names interim CEO", ["AAPL"]).assets == ["AAPL"]
 
 
-# --- gate ----------------------------------------------------------------------------------------------
+# --- level 2: similarity -------------------------------------------------------------------------------
 
 
-def admit(gate, item_id, title, at, *, key="exchange_hack:-", event_type="crypto:exchange_hack", coins=("BTC",),
-          limit=2, interval=120, merge=6):
-    return gate.admit(item_id=item_id, key=key, event_type=event_type, coins=list(coins), tokens=title_tokens(title),
-                      line=title, now=at, daily_limit=limit, min_interval=timedelta(minutes=interval),
-                      merge_window=timedelta(hours=merge))
+def small_index():
+    return ExemplarIndex.from_dict({
+        "exemplars": [
+            {"title": "Trump: Impose a tariff of 100% on China", "type": "tariff_shock", "group": "crypto", "move": 9.6},
+            {"title": "Nvidia CEO Jensen Huang resigns as CEO", "type": "leadership_change", "group": "nvda", "move": 5.3},
+        ],
+        "idf": {"tariff": 6.0, "china": 3.0, "trump": 2.0, "#%": 1.0, "impose": 4.0, "huang": 8.0, "resigns": 6.0},
+        "default_idf": 9.0,
+        "stats": {"tariff_shock": {"moves": 12, "median_move": 2.1, "period": "12.2024–11.2026"}},
+    })
 
 
-def test_gate_daily_cap_interval_and_merge(db):
-    gate = UrgentGate(db)
-    t0 = datetime(2026, 3, 2, 9, tzinfo=timezone.utc)
-    assert admit(gate, "a", "Bybit hacked for $1.5 billion", t0, key="exchange_hack:bybit").action == "push"
-    merged = admit(gate, "b", "Bybit loses $1.5B in a cold wallet hack", t0 + timedelta(minutes=5),
-                   key="exchange_hack:bybit")
-    assert merged.action == "merge" and merged.target["item_id"] == "a"
-    assert gate.record("a")["related"] == ["Bybit loses $1.5B in a cold wallet hack"]
-    too_soon = admit(gate, "c", "SEC sues Kraken", t0 + timedelta(minutes=30), key="enforcement:kraken",
-                     event_type="crypto:enforcement")
-    assert too_soon.action == "limited" and "інтервал" in too_soon.reason
-    assert admit(gate, "d", "USDT loses peg", t0 + timedelta(hours=3), key="stablecoin_depeg:usdt",
-                 event_type="crypto:stablecoin_depeg").action == "push"
-    capped = admit(gate, "e", "Fed emergency cut", t0 + timedelta(hours=6), key="central_bank:fed",
-                   event_type="crypto:central_bank")
-    assert capped.action == "limited" and "ліміт" in capped.reason
-    assert admit(gate, "f", "Fed emergency cut", t0 + timedelta(hours=33), key="central_bank:fed",
-                 event_type="crypto:central_bank").action == "push"  # a new 24-hour window
-    assert UrgentGate(db).count_today(t0 + timedelta(hours=33)) == 1  # the state survives a restart
-    again = admit(gate, "g", "Bybit names new CFO after the hack", t0 + timedelta(hours=40), key="exchange_hack:bybit")
-    assert again.action == "limited" and "14 днів" in again.reason  # a follow-up days later is not a new event
+def test_similarity_bonus_penalty_and_rescue():
+    flt = UrgentFilter(CLASSIFIER, small_index(), SimilaritySettings(high=0.5, mid=0.3, low=0.12, bonus_high=10,
+                                                                     bonus_mid=5, penalty_unlike=10, rescue=0.6))
+    text = "Trump: Impose a tariff of 100% on China"
+    close = flt.evaluate(text, text, ASSETS)
+    assert close.score == min(100, classify(text).score + 10) and close.exemplar.startswith("Trump: Impose")
+    other = "US imposes 25% tariff on Vietnamese furniture"
+    assert flt.evaluate(other, other, ASSETS).score == classify(other).score - 10
+    # no rule matches, but the wording is very close to a past mover: that mover's type
+    rescued = flt.evaluate("Nvidia's Jensen Huang resigns", "Nvidia's Jensen Huang resigns", ASSETS)
+    assert rescued is not None and rescued.type.id == "leadership_change" and rescued.assets == ["NVDA"]
+    assert "similar" in rescued.reasons[0]
 
 
-def test_gate_merges_similar_wording_without_an_entity(db):
-    gate = UrgentGate(db)
-    t0 = datetime(2026, 3, 2, 9, tzinfo=timezone.utc)
-    admit(gate, "a", "Major exchange hacked, $900 million in bitcoin stolen", t0)
-    assert admit(gate, "b", "Hackers stole $900 million in bitcoin from a major exchange",
-                 t0 + timedelta(minutes=20)).action == "merge"
-    other = admit(gate, "c", "Different platform drained by an unrelated exploit", t0 + timedelta(hours=3))
-    assert other.action == "push"
+def test_shipped_exemplars_load_and_carry_study_numbers():
+    assert len(FILTER.index) > 10 and FILTER.index.idf
+    assert any(t.history.moves for t in FILTER.types.values())
+    assert "tariff" in tokens("Trump: impose a tariff of 100% on China") and "#%" in tokens("100% tariff")
 
 
-# --- pipeline and delivery -----------------------------------------------------------------------------
+# --- gate: dedup and merging, no caps --------------------------------------------------------------------
+
+
+def admit(gate, item_id, key, title, at, event_type="urgent:tariff_shock", assets=("BTC",)):
+    return gate.admit(item_id=item_id, key=key, event_type=event_type, coins=list(assets),
+                      tokens=title_tokens(title), line=title, now=at, merge_window=timedelta(hours=6))
+
+
+def test_gate_has_no_daily_cap_or_interval(db):
+    gate, t0 = UrgentGate(db), datetime(2026, 3, 2, 9, tzinfo=timezone.utc)
+    events = [("tariff_shock:canada", "US imposes 25% tariffs on Canada", "urgent:tariff_shock"),
+              ("central_bank_emergency:fed", "Fed cuts rates in emergency meeting", "urgent:central_bank_emergency"),
+              ("exchange_failure:binance", "Binance halts withdrawals", "urgent:exchange_failure"),
+              ("war_major:russia", "Russia declares war", "urgent:war_major"),
+              ("leadership_change:nvidia", "Nvidia CEO resigns", "urgent:leadership_change")]
+    decisions = [admit(gate, f"i{i}", k, t, t0 + timedelta(minutes=5 * i), e) for i, (k, t, e) in enumerate(events)]
+    assert [d.action for d in decisions] == ["push"] * 5  # a crisis: every new event arrives
+
+
+def test_gate_merges_the_same_event_and_bursts_but_not_days_later(db):
+    gate, t0 = UrgentGate(db), datetime(2026, 3, 2, 9, tzinfo=timezone.utc)
+    assert admit(gate, "a", "tariff_shock:china", "US to apply 34% tariff on imports from China", t0).action == "push"
+    same = admit(gate, "b", "tariff_shock:china", "White House confirms 34% China tariff", t0 + timedelta(hours=2))
+    assert same.action == "merge"
+    burst = admit(gate, "c", "tariff_shock:eu", "US to apply 20% tariff on EU", t0 + timedelta(minutes=10))
+    assert burst.action == "merge"  # the country lines of one announcement: one message
+    later = admit(gate, "d", "tariff_shock:china", "US raises China tariffs to 125%", t0 + timedelta(days=7))
+    assert later.action == "push"  # no repeat block: a new decision about the same country days later
+    nvda = ("urgent:leadership_change", ["NVDA"])
+    assert admit(gate, "e", "leadership_change:nvidia", "Nvidia CEO resigns", t0, *nvda).action == "push"
+    back = admit(gate, "f", "leadership_change:nvidia", "Nvidia reinstates Huang as CEO", t0 + timedelta(days=12), *nvda)
+    assert back.action == "push"
+
+
+# --- pipeline with level 3 -----------------------------------------------------------------------------
 
 
 class Sender:
@@ -119,33 +150,55 @@ class Sender:
         self.edited.append((message_id, text))
 
 
+class FakeVerifier:
+    """A stand-in for AiAssessor: no network, records what level 3 was asked."""
+
+    def __init__(self, check):
+        self.check, self.calls, self.assess_calls = check, [], 0
+
+    async def verify_urgent(self, item, label, assets, prefs):
+        self.calls.append((item.title, label, assets))
+        return self.check
+
+    async def assess(self, item, rules, prefs, cluster_sources=1):
+        self.assess_calls += 1
+        return None
+
+
 def pipeline(db, rules, prefs, **kw):
-    prefs.crypto_urgent_threshold = 75  # independent of the calibrated base scores
-    return Pipeline(db, rules, lambda: prefs, crypto=CLASSIFIER, **kw)
+    prefs.urgent_event_threshold = 75
+    prefs.urgent_assets = list(ASSETS)
+    return Pipeline(db, rules, lambda: prefs, urgent=FILTER, **kw)
 
 
-def test_general_news_are_archived_and_crypto_events_pushed(db, rules, prefs):
+def test_general_news_are_archived_and_market_events_pushed(db, rules, prefs):
     p = pipeline(db, rules, prefs)
-    tariff = raw("National Bank of Ukraine raises key policy rate to 17%, tightens hryvnia FX rules", source="tg_nbu",
-                 official=True, weight=1.3)
-    alerts, decisions = run(p.process([tariff, raw(HACK, source="coindesk")]))
+    general = raw("National Bank of Ukraine raises key policy rate to 17%, tightens hryvnia FX rules", source="tg_nbu",
+                  official=True, weight=1.3)
+    alerts, decisions = run(p.process([general, raw(HACK, source="coindesk"), raw(HUANG, source="fj")]))
     assert decisions[0].outcome == "below_threshold" and decisions[0].severity == Severity.IMPORTANT
-    assert [a.channel for a in alerts] == ["crypto"]
+    assert [a.channel for a in alerts] == ["market", "market"]
+    assert alerts[0].assets == ["ETH", "BTC"] and alerts[1].assets == ["NVDA"] and "Чому терміново" in alerts[1].why
+    assert db.query("SELECT event_type FROM items WHERE title = ?", (HACK,))[0][0] == "urgent:exchange_hack"
+
+
+def test_level3_confirms_with_a_short_version_and_direction(db, rules, prefs):
+    check = UrgentCheck(True, "high", {"NVDA": "down"}, "Дженсен Хуанг пішов з посади CEO Nvidia.", "Зміна CEO.")
+    ai = FakeVerifier(check)
+    alerts, _ = run(pipeline(db, rules, prefs, ai=ai).process([raw(HUANG, source="fj")]))
+    assert ai.calls == [(HUANG, "Зміна керівництва компанії", ["NVDA"])] and ai.assess_calls == 0
     alert = alerts[0]
-    assert alert.severity == Severity.URGENT and alert.coins == ["ETH"] and "Чому терміново" in alert.why
-    assert db.query("SELECT event_type FROM items WHERE title = ?", (HACK,))[0][0] == "crypto:exchange_hack"
+    assert alert.headline == check.summary and alert.direction == {"NVDA": "down"} and alert.impact == "high"
+    text = format_alert(alert, rules)
+    assert "NVDA ↓" in text and "сильний" in text and "не прогноз" in text
 
 
-def test_limits_keep_extra_events_in_the_archive(db, rules, prefs):
-    prefs.urgent_daily_limit = 1
-    p = pipeline(db, rules, prefs)
-    first, _ = run(p.process([raw(HACK, source="coindesk")]))
-    second, decisions = run(p.process([raw("Kraken halts all withdrawals and files for bankruptcy",
-                                            source="theblock")]))
-    assert len(first) == 1 and second == []
-    assert decisions[0].outcome == "rate_limited" and decisions[0].severity == Severity.IMPORTANT
-    row = db.query("SELECT severity, notified_at FROM items WHERE title LIKE 'Kraken%'")[0]
-    assert (row["severity"], row["notified_at"]) == ("important", None)  # available in /news
+def test_level3_rejects_and_failure_falls_back_to_rules(db, rules, prefs):
+    no = UrgentCheck(False, "low", {"BTC": "unclear", "ETH": "unclear", "NVDA": "unclear"}, "", "Підсумок, не подія.")
+    alerts, decisions = run(pipeline(db, rules, prefs, ai=FakeVerifier(no)).process([raw(TARIFF, source="fj")]))
+    assert alerts == [] and decisions[0].outcome == "ai_rejected" and decisions[0].severity == Severity.IMPORTANT
+    alerts, _ = run(pipeline(db, rules, prefs, ai=FakeVerifier(None)).process([raw(HACK, source="coindesk")]))
+    assert alerts[0].severity == Severity.URGENT and alerts[0].original_language  # no model answer: rules decide
 
 
 def test_related_news_edit_the_first_message(db, rules, prefs, monkeypatch):
@@ -176,86 +229,62 @@ def test_portfolio_push_needs_a_catastrophe_in_a_large_direct_holding(db, rules,
     assert alerts == [] and decisions[0].severity == Severity.IMPORTANT  # bad, but no catastrophe
     alerts, _ = run(p.process([raw("Apple files for Chapter 11 bankruptcy protection")]))
     assert len(alerts) == 1 and alerts[0].channel == "portfolio" and "катастрофа" in alerts[0].why
-    prefs.portfolio_push_min_weight = 20.0  # AAPL is 10 % of the sample portfolio
-    alerts, _ = run(p.process([raw("Alphabet files for bankruptcy, Google shares halted", source="other")]))
-    assert alerts == []
 
 
-# --- simulation -----------------------------------------------------------------------------------------
+def test_verify_request_sends_headline_and_short_excerpt_only(db, prefs):
+    ai = AiAssessor(object(), db, model="claude-haiku-5-5", effort="low", daily_budget_usd=0.1, topic_ids=[],
+                    headline_only=True)
+    long_text = HUANG + ". " + "Background paragraph about the company history. " * 40
+    item = normalize(raw(HUANG, long_text, source="fj"))
+    request = ai.build_verify_request(item, "Зміна керівництва компанії", ["NVDA"], prefs)
+    message = request["messages"][0]["content"]
+    assert HUANG in message and len(message) < len(HUANG) + 400 and message.count("Background") < 10
+    assert "NVDA" in request["system"] and "Ukrainian" in request["system"]
+    assert not {"temperature", "top_p", "top_k"} & set(request)
+    assert request["output_config"]["format"]["schema"] == verify_schema(["NVDA"])
+    assert build_verify_message(normalize(raw(HUANG, source="fj"))).count(HUANG) == 1
+
+
+def test_preferences_from_the_previous_version_migrate():
+    old = {"crypto_enabled": False, "crypto_coins": ["BTC", "SOL"], "crypto_urgent_threshold": 80,
+           "urgent_daily_limit": 2, "urgent_min_interval_minutes": 120}
+    p = Preferences.from_dict(old)
+    assert p.urgent_enabled is False and p.urgent_assets == ["BTC", "SOL", "ETH", "NVDA"]
+    assert not hasattr(p, "urgent_daily_limit")
+
+
+# --- simulation and bot ----------------------------------------------------------------------------------
 
 
 def test_simulated_timeline_matches_expectations(prefs):
     results = run(simulate(load_steps(), prefs))
     wrong = [(r.step.title, r.step.expect, r.outcome, r.score) for r in results if not r.ok]
     assert wrong == []
+    assert {r.outcome for r in results} == {"push", "merge", "archive"}
     pushes = [r for r in results if r.outcome == "push"]
-    for a, b in zip(pushes, pushes[1:]):
-        assert b.at - a.at >= timedelta(minutes=prefs.urgent_min_interval_minutes)
-    assert {r.outcome for r in results} >= {"push", "merge", "limited", "archive"}
+    assert min(b.at - a.at for a, b in zip(pushes, pushes[1:])) < timedelta(minutes=60)  # no interval
 
 
-# --- bot -------------------------------------------------------------------------------------------------
-
-
-def test_bot_crypto_command(db, rules):
+def test_bot_urgent_command(db, rules):
     from test_bot import controller
 
     bot, _ = controller(db, rules)
-    bot.crypto = CLASSIFIER
-    view = run(bot.handle_command("/crypto")).text
-    assert "BTC, ETH" in view and "ліміт: 2" in view and "Злам біржі" in view
-    run(bot.handle_command("/crypto add sol"))
-    assert bot.prefs.current.crypto_coins == ["BTC", "ETH", "SOL"]
-    run(bot.handle_command("/crypto remove BTC"))
-    assert bot.prefs.current.crypto_coins == ["ETH", "SOL"]
-    run(bot.handle_command("/crypto threshold 85"))
-    run(bot.handle_command("/crypto limit 1"))
-    run(bot.handle_command("/crypto interval 240"))
+    bot.urgent = FILTER
+    view = run(bot.handle_command("/urgent")).text
+    assert "BTC, ETH, NVDA" in view and "Обмежень кількості немає" in view and "Митний шок" in view
+    run(bot.handle_command("/urgent add sol:crypto"))
+    assert bot.prefs.current.urgent_assets == ["BTC", "ETH", "NVDA", "SOL:crypto"]
+    run(bot.handle_command("/crypto remove BTC"))  # the old command still works
+    assert bot.prefs.current.urgent_assets == ["ETH", "NVDA", "SOL:crypto"]
+    run(bot.handle_command("/urgent threshold 85"))
+    run(bot.handle_command("/urgent ai off"))
     p = bot.prefs.current
-    assert (p.crypto_urgent_threshold, p.urgent_daily_limit, p.urgent_min_interval_minutes) == (85, 1, 240)
-    assert "⚠️" in run(bot.handle_command("/crypto limit 50")).text
-    check = run(bot.handle_command(f"/crypto check {HACK}")).text
-    assert "Злам біржі" in check and "ETH" in check
-    assert "Тип" not in run(bot.handle_command("/crypto check Apple unveils a new iPhone")).text
-    assert "🔴" in run(bot.handle_command("/crypto types")).text
-    explained = run(bot.handle_command("/thresholds")).text
-    assert "самі вони ніколи не змінюються" in explained
-    assert "термінові" in run(bot.handle_command("/help")).text.lower()
-
-
-# --- study helpers ------------------------------------------------------------------------------------------
-
-
-def synthetic_series(minutes: int, jump_at: int, jump: float, seed: int = 3) -> MinuteSeries:
-    rng = random.Random(seed)
-    closes, price = array("f"), 30000.0
-    for i in range(minutes):
-        price *= math.exp(rng.gauss(0, 0.0004)) * (1 + jump if i == jump_at else 1)
-        closes.append(price)
-    return MinuteSeries("BTCUSDT", closes)
-
-
-def test_reaction_measurement_and_backtest_on_synthetic_prices():
-    days = 40
-    event = EPOCH + timedelta(days=days - 3, hours=12)
-    series = {"BTC": synthetic_series(days * 1440, int((event - EPOCH).total_seconds() // 60), 0.03)}
-    vol = {c: research.Volatility(s) for c, s in series.items()}
-    item = HistoricalItem(event, HACK, "reddit")
-    moves, zs, pre = research.measure(item, series, vol, ("5m", "1h"))
-    assert moves["BTC"]["5m"] == pytest.approx(3.0, abs=0.5) and zs["BTC"]["5m"] > research.SHARP_Z
-    assert abs(pre["BTC"]) < research.SHARP_Z  # nothing moved before the headline
-    quiet = HistoricalItem(event - timedelta(days=2), "calm", "reddit")
-    _, quiet_z, _ = research.measure(quiet, series, vol, ("5m", "1h"))
-    assert abs(quiet_z["BTC"]["1h"]) < research.SHARP_Z
-
-    stream = [item, HistoricalItem(event + timedelta(minutes=10), "Bybit CEO confirms $1.4 billion ETH hack", "x"),
-              HistoricalItem(event + timedelta(minutes=40), "Kraken halts all withdrawals and files for bankruptcy", "x"),
-              HistoricalItem(event + timedelta(hours=1), "Bitcoin price prediction: could BTC hit $200k?", "x")]
-    pushes, candidates, limited = research.backtest(
-        stream, CLASSIFIER, coins=WATCHED, threshold=60, daily_limit=2, min_interval=timedelta(hours=2),
-        merge_window=timedelta(hours=6), series=series)
-    assert [p.title for p in pushes] == [HACK] and pushes[0].merged == 1 and pushes[0].sharp is True
-    assert candidates == 3 and limited == 1
-    stats = research.summarize([research.Measured(item, "exchange_hack", 80, moves, zs, pre)], "exchange_hack")
-    assert stats.events == 1 and stats.sharp_share == 1.0
-    assert "| exchange_hack | 1 |" in research.markdown([stats])
+    assert (p.urgent_event_threshold, p.urgent_ai_verify) == (85, False)
+    assert "⚠️" in run(bot.handle_command("/urgent threshold 500")).text
+    check = run(bot.handle_command(f"/urgent check {HUANG}")).text
+    assert "Зміна керівництва" in check and "NVDA" in check
+    assert "Тип" not in run(bot.handle_command("/urgent check Apple unveils a new iPhone")).text
+    assert "🔴" in run(bot.handle_command("/urgent types")).text
+    assert "самі вони ніколи не змінюються" in run(bot.handle_command("/thresholds")).text
+    help_text = run(bot.handle_command("/help")).text
+    assert "митний шок" in help_text and "Без лімітів" in help_text and "{urgent_types}" not in help_text

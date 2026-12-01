@@ -30,7 +30,7 @@
     "title": "BREAKING: Trump fires Federal Reserve Chair, names interim successor",
     "summary": "The President said he has removed the chair of the Federal Reserve and will nominate a replacement; Treasury yields and the dollar swung sharply.",
     "url": "https://example.com/sim/fed-chair-fired",
-    "expect": "important"
+    "expect": "urgent"
   },
   {
     "id": "sim-fomc",
@@ -111,7 +111,7 @@
     "title": "Missile strikes hit Strait of Hormuz shipping as Iran closes the strait",
     "summary": "Oil prices surged after strikes on tankers and Iran's announcement that it is closing the Strait of Hormuz.",
     "url": "https://example.com/sim/hormuz",
-    "expect": "important"
+    "expect": "urgent"
   },
   {
     "id": "sim-merger",

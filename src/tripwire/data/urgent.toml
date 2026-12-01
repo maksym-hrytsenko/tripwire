@@ -1,0 +1,423 @@
+# Urgent rules (level 1 of the urgent filter): events of the kinds that sharply moved BTC, ETH or NVDA.
+#
+# Only these events are pushed by themselves (🔴). The types, base scores and the `urgent` flag come from
+# the reverse study of sharp moves (analysis/, docs/URGENT_STUDY.md): first the moves, then their causes
+# in the news, then a backtest of these rules on the live sources' archives. Re-run the study before
+# changing a base score (`make study`), then `make simulate-urgent`.
+#
+# Score = type base + magnitude ($ amount, only types with amount = true) + surprise + official source
+#         - speculation - follow-up - opinion; for crypto types also - summary report - partial - minor player.
+# Level 2 (data/urgent_exemplars.json, [similarity] below) adds or removes points by similarity to the
+# headlines that moved prices. A type with urgent = false never becomes urgent, whatever the score.
+# Patterns: case-insensitive regular expressions, word boundaries added automatically.
+#
+# scope: market (every watched asset) · crypto (crypto assets, the text must be about crypto) ·
+#        company (assets named in the text) · sector (named, or the asset's sector words: chips -> NVDA)
+
+[scoring]
+amount_100m = 5
+amount_300m = 10
+amount_1b = 15
+surprise = 10
+official = 5
+breaking = 5
+speculation = -20
+followup = -20
+report = -30
+partial = -30
+minor = -25
+opinion = -45
+important_threshold = 50   # from here on an item is stored as 🟠 «важливо»
+
+# Level 2: cosine similarity to the nearest past mover of the same type (urgent/filter.py).
+[similarity]
+high = 0.5
+mid = 0.35
+low = 0.12
+bonus_high = 10
+bonus_mid = 5
+penalty_unlike = 5
+rescue = 0.75
+
+[modifiers]
+# "Name: quote" headlines (FinancialJuice style) are commentary unless the speaker decides: -15
+commentary = -15
+principals = ["trump", "president trump", "white house", "fed", "fomc", "federal reserve", "powell", "ustr",
+  "commerce department", "china'?s? commerce ministry", "mofcom", "nvidia", "binance", "coinbase", "tether", "sec", "bybit",
+  "cz", "tether ceo", "he yi", "circle", "binance'?s? \\w+", "bybit ceo", "ben zhou"]
+surprise = ["emergency", "unexpected(ly)?", "surprise[sd]?", "unscheduled", "abrupt(ly)?", "without warning", "intermeeting",
+  "immediately", "with immediate effect", "effective immediately"]
+breaking = ["breaking", "just in", "urgent", "flash"]
+speculation = [
+  "could", "may", "might", "would", "predicts?", "prediction", "forecasts?", "expects?", "expected to", "analysts?",
+  "rumou?rs?", "reportedly considering", "considering", "weighs?", "proposals?", "proposes?", "proposed", "urges?",
+  "calls? for", "hopes?", "odds", "chances?", "bets?", "if", "why", "how", "what", "\\?", "fears?", "poised",
+  "likely", "potential(ly)?", "possible", "possibly", "suggests?", "considers?", "mulls?", "eyes", "ahead of",
+  "preview", "watch live", "explainer", "scenarios?",
+]
+followup = [
+  "(days?|weeks?|months?) after", "in the wake of", "aftermath", "explainer", "post-?mortem", "recover(s|ed|y)?",
+  "refunds?", "reimburs\\w+", "compensat\\w+", "resumes?", "reopens?", "lessons", "creditors?", "estate", "trustee",
+  "repay\\w*", "payouts?", "untraceable", "launder\\w*", "traced", "bounty", "trial", "testif\\w+", "verdict",
+  "settlement", "former", "ex-", "anniversary", "years? ago", "remember when", "names new cfo", "one year",
+]
+# for crypto types only: hacks and failures have long tails of follow-up news
+followup_crypto = [
+  "following (the|a|an|its)", "following \\$[\\d.,]+\\w*", "replenish\\w*", "cover (\\w+ ){0,3}losses", "after (the|a|an|its|last|this|\\$)", "seiz(e|es|ed|ing)", "hires?", "security review",
+  "sentenc\\w+", "released early", "converted", "moved (\\w+ ){0,3}stolen", "inflows?",
+]
+partial = [
+  "visa", "mastercard", "cards?", "fiat", "sepa", "bank transfers?", "in (ukraine|russia|nigeria|india|turkey|the uk)",
+  "for (users|customers) in", "some (users|customers|tokens)", "temporarily", "briefly", "scheduled", "maintenance",
+  "wallet upgrade", "network upgrade", "glitch", "delisted tokens?", "will (pause|halt|suspend|stop)", "planned",
+  "staking", "rewards?", "(data|personal|customer|user) (breach|data|details|information)", "phone numbers?",
+  "leaked data", "(usdc|usdt|usd1|dai) on \\w+", "bridged", "wrapped",
+]
+report = [
+  "this year", "last year", "so far", "chainalysis", "elliptic", "trm labs", "certik", "immunefi", "peckshield",
+  "annual", "year-to-date", "ytd", "total", "since 20\\d\\d", "record year", "h[12] 20\\d\\d", "monthly", "weekly",
+  "losses in",
+]
+opinion = [
+  "opinion", "memes?", "joke", "lol", "imo", "unpopular", "rant", "guide", "explained", "tutorial", "podcast",
+  "interview", "price predictions?", "daily discussion", "psa", "tips?", "story of",
+]
+
+# Words that make an item about crypto at all (needed by every crypto type), and the coin-less
+# "whole crypto market" words, which count as all watched crypto assets.
+[context]
+crypto = [
+  "crypto\\w*", "bitcoin", "btc", "ether(eum)?", "eth", "stablecoins?", "tether", "usdt", "usdc", "defi",
+  "blockchain", "tokens?", "binance", "coinbase", "kraken", "bybit", "okx", "ftx", "bitfinex", "kucoin", "huobi", "htx",
+  "gemini", "celsius", "terra", "luna", "mt\\.? ?gox", "digital assets?", "altcoins?", "hyperliquid", "upbit", "bithumb",
+  "solana", "xrp", "ripple", "exchange", "wallets?", "miners?", "mining", "on-?chain", "web3",
+]
+crypto_market = ["crypto( market| markets)?", "cryptocurrenc(y|ies)", "digital assets?", "altcoins?", "stablecoins?", "defi"]
+# Players big enough for their failure to move the market (crypto types with minor = true lose points without one).
+major = [
+  "binance", "coinbase", "kraken", "okx", "bybit", "bitfinex", "upbit", "bithumb", "kucoin", "htx", "huobi", "gemini",
+  "crypto\\.com", "robinhood", "hyperliquid", "ftx", "celsius", "genesis", "terra", "luna", "tether", "usdt", "usdc",
+  "circle", "dai", "usde", "ethena", "lido", "blackrock", "fidelity", "grayscale", "microstrategy", "strategy", "mt\\.? ?gox",
+  "ethereum (network|mainnet|blockchain)", "bitcoin network", "bitcoin core", "spot (bitcoin|ether|eth|btc) etfs?",
+  "(major|largest|biggest|top|second-largest) (crypto )?(exchange|lender|stablecoin|custodian)",
+]
+
+# Watched assets. `/urgent add SOL` picks the aliases and the price symbol from here; unknown tickers get
+# their symbol as the only alias (a stock unless added as SOL:crypto).
+[assets.BTC]
+kind = "crypto"
+name = "Bitcoin"
+aliases = ["bitcoin", "btc", "xbt", "bitcoins"]
+
+[assets.ETH]
+kind = "crypto"
+name = "Ethereum"
+aliases = ["ethereum", "ether", "eth"]
+
+[assets.NVDA]
+kind = "stock"
+name = "Nvidia"
+aliases = ["nvidia", "nvda", "jensen huang", "huang", "nvidia's"]
+sector = ["chips?", "chipmakers?", "semiconductors?", "gpus?", "ai chips?", "h20", "h200", "b30a?", "blackwell", "rubin"]
+
+[assets.SOL]
+kind = "crypto"
+name = "Solana"
+aliases = ["solana", "sol"]
+
+[assets.XRP]
+kind = "crypto"
+name = "XRP"
+aliases = ["xrp", "ripple"]
+
+[assets.BNB]
+kind = "crypto"
+name = "BNB"
+aliases = ["bnb"]
+
+[assets.DOGE]
+kind = "crypto"
+name = "Dogecoin"
+aliases = ["dogecoin", "doge"]
+
+# --- event types ------------------------------------------------------------------------------------
+# The `why` line is shown in the message; the numbers come from docs/URGENT_STUDY.md.
+
+[types.tariff_shock]
+label_uk = "Митний шок"
+scope = "market"
+base = 80
+urgent = true
+patterns = [
+  "(impos\\w+|slaps?|raises?|hikes?|increas\\w+|doubl\\w+|announc\\w+|sets?) (\\S+ ){0,6}(\\d+\\s?%|\\w+ percent) (\\S+ ){0,3}tariffs?",
+  "(impos\\w+|slaps?|raises?|hikes?|doubl\\w+) (\\S+ ){0,4}tariffs? (\\S+ ){0,4}(on|of|at) (\\S+ ){0,3}(\\d+\\s?%|all|every)",
+  "tariffs? (of|at) (\\d+|\\w+ hundred)\\s?% on", "(\\d{2,3})\\s?% (additional |new |extra |reciprocal )?tariffs? on",
+  "tariffs? on (all|every) (\\w+ ){0,2}(imports|goods|countries)",
+  "(paus(e|es|ed|ing)|suspend\\w*|lift(s|ed)?|remov(e|es|ed)|cancel\\w*|roll(s|ed)? back|scrap\\w*) (\\S+ ){0,4}tariffs?",
+  "\\d+[- ]day (tariff )?(pause|truce|extension)", "(trade|tariff) (truce|deal|agreement) (with|between) (\\w+ ){0,2}(china|us|u\\.s\\.)",
+  "(trade|tariff) (truce|deal|agreement) (reached|agreed|signed|announced)",
+  "(china|beijing|eu|canada|mexico) (\\w+ ){0,3}(impos\\w+|announc\\w+|retaliat\\w+) (\\S+ ){0,5}(counter-?tariffs?|tariffs?|countermeasures)",
+  "export controls? on rare earths?", "rare earths? (export )?(ban|controls?|curbs?)",
+]
+exclude = ["legal", "lawsuit", "court", "motion", "sec", "dispute", "case", "rul(es|ed|ing)", "appeals?", "refunds?",
+  "revenue", "pharma", "soon", "will be announcing", "next week", "considering", "optimistic", "hopes?"]
+
+[types.central_bank_emergency]
+label_uk = "Позапланове рішення центробанку"
+scope = "market"
+base = 85
+urgent = true
+patterns = [
+  "(fed|federal reserve|fomc|central banks?|ecb|boj|bank of japan|bank of england|boe|pboc|snb)s? (\\w+ ){0,4}(emergency|unscheduled|intermeeting|surprise) (\\w+ ){0,2}(rate |interest rate )?(cut|hike|meeting|move|decision|action)",
+  "emergency (interest )?rate (cut|hike)", "(emergency|unscheduled|intermeeting) (fomc|fed) meeting",
+  "(target range|federal funds|policy rate|interest rates?|basis points?) (\\S+ ){0,10}(in|at) an? (unscheduled|emergency|intermeeting) meeting",
+  "coordinated (central bank )?action",
+  "(fed|federal reserve|ecb|boj) (\\w+ ){0,3}(restarts?|launch(es)?|halts?|resumes?) (\\w+ ){0,2}quantitative (easing|tightening)",
+]
+
+[types.central_bank_decision]
+label_uk = "Рішення ФРС чи Банку Японії"
+scope = "market"
+base = 70
+urgent = true
+patterns = [
+  "(fed|federal reserve|fomc|boj|bank of japan) (\\w+ ){0,3}(cuts?|raises?|hikes?|holds?|keeps?|leaves?|lowers?|lifts?|maintains?) (\\w+ ){0,4}(interest |policy |key |benchmark )?rates?",
+  "fomc statement", "(fed|fomc|boj) (\\w+ ){0,3}(\\d+|half|quarter|full)[- ]?(point|bps?|basis[- ]points?|percentage[- ]points?) (rate )?(cut|hike)",
+  "fed funds target range", "boj (\\w+ ){0,3}(raises|hikes|ends) (\\w+ ){0,3}(rates?|negative|yield curve control)",
+]
+exclude = ["effective fed funds", "repo", "minutes", "odds", "pricing", "traders", "bets?", "expected", "preview", "ahead",
+  "bills", "yield", "midpoint", "swaps?", "survey", "poll"]
+
+[types.fed_independence]
+label_uk = "Тиск на ФРС і її керівництво"
+scope = "market"
+base = 75
+urgent = true
+exclude = ["shortlist", "candidates?", "interview\\w*", "frontrunner", "odds", "polymarket", "kalshi", "betting", "favou?rite"]
+patterns = [
+  "(fire[sd]?|firing|remov\\w+|oust\\w*|replac\\w+|dismiss\\w*) (\\w+ ){0,3}(powell|(fed|federal reserve) (chair|governor)|cook)",
+  "(powell|fed chair) (\\w+ ){0,3}(resign\\w*|steps? down|fired|removed|ousted)",
+  "(nominat\\w+|picks?|names?|choos\\w+|selects?|announc\\w+) (\\w+ ){0,5}(as |to be )?(the )?(next )?(fed|federal reserve) chair",
+  "(fed|federal reserve) chair (pick|nominee|nomination)",
+]
+
+[types.war_major]
+label_uk = "Війна: оголошення, вторгнення, ядерна загроза"
+scope = "market"
+base = 80
+urgent = true
+patterns = [
+  "declar\\w+ war", "invad\\w+", "invasion", "martial law", "(nuclear|ballistic) (strike|attack|weapon used)",
+  "(closes?|closed|closure of|blockade of|blocks?) (\\w+ ){0,3}strait of hormuz", "war (breaks out|begins|has begun)",
+  "(iran|tehran) (\\w+ ){0,3}(closes?|closed|blocks?|blockades?) (\\w+ ){0,3}(strait|hormuz)",
+]
+exclude = ["drill", "exercise", "anniversary", "video game", "fears?", "threat", "warns?", "risk", "if", "would", "could"]
+
+[types.war_escalation]
+label_uk = "Удари й ескалація"
+scope = "market"
+base = 65
+urgent = true
+patterns = [
+  "(launch\\w*|fires?|fired) (\\w+ ){0,3}(missiles?|strikes?) (at|on|against|toward)",
+  "(strikes?|attacks?|bomb\\w*) (\\w+ ){0,3}(iran|israel|tehran|taiwan|nuclear sites?|oil (facilities|fields)|refiner\\w*)",
+  "(iran|israel|us|u\\.s\\.|russia|china|nato) (\\w+ ){0,3}(strikes?|attacks?|bombs?) (\\w+ ){0,3}(iran|israel|ukraine|taiwan|russia)",
+  "ceasefire (collaps\\w+|agreed|reached|announced|signed)",
+  "(us|u\\.s\\.|american) (troops|forces|military) (\\w+ ){0,3}(enter|strike|attack)",
+]
+exclude = ["drill", "exercise", "anniversary", "video game", "intercept\\w*", "incorrect", "denies", "does not affect", "resumes?"]
+
+[types.macro_shock]
+label_uk = "Обвал ринків чи макрошок"
+scope = "market"
+base = 70
+urgent = true
+patterns = [
+  "circuit breakers?", "(trading|markets?) halt\\w*", "(stock market|stocks|s&p 500|nasdaq|dow|nikkei|global markets?) (\\w+ ){0,2}(crash\\w*|meltdown|rout|plunge\\w*)",
+  "(debt|sovereign) default", "carry trade (unwind\\w*|collapse\\w*)", "bank (failure|collapse)", "fdic (takes over|seize\\w*)",
+  "government shutdown (begins|starts|ends)", "us (credit )?rating (cut|downgrad\\w+)", "downgrad\\w+ (\\w+ ){0,3}us (credit|sovereign)",
+]
+
+[types.macro_data]
+label_uk = "Макродані (CPI, зайнятість)"
+scope = "market"
+base = 55
+urgent = false
+patterns = [
+  "(cpi|core cpi|pce|core pce|ppi|nonfarm payrolls?|non-farm payrolls?|nfp|jobs report|unemployment rate|gdp) (\\S+ ){0,6}(vs|versus|expected|forecast|estimate|actual)",
+  "(cpi|inflation|payrolls?|jobs) (\\w+ ){0,5}(hotter|cooler|higher|lower|stronger|weaker) than (expected|forecast)",
+]
+
+[types.exchange_hack]
+label_uk = "Злам біржі чи протоколу"
+scope = "crypto"
+base = 70
+minor = true
+amount = true
+urgent = true
+patterns = [
+  "(exchange|hot wallet|cold wallet|bridge|protocol|wallets?|platform)s? (\\w+ ){0,3}(hack(ed|s)?|exploit(ed|s)?|breach(ed)?|drained|compromised)",
+  "(hack(ed|s)?|exploit(ed|s)?|drain(ed|s)?|stole|steals?|stolen|theft) (\\w+ ){0,8}\\$\\s?[\\d.,]+\\s?(m|b|bn|million|billion)",
+  "\\$\\s?[\\d.,]+\\s?(m|b|bn|million|billion) (\\w+ ){0,5}(hack|exploit|stolen|drained|theft|heist)",
+  "(binance|coinbase|kraken|bybit|okx|bitfinex|kucoin|huobi|htx|gemini|upbit|bithumb|crypto\\.com|bitget|hyperliquid) (\\w+ ){0,3}(hack(ed|s)?|exploit(ed)?|breach(ed)?|heist)",
+  "(lazarus|north korea\\w*) (\\w+ ){0,5}(hack\\w*|stole|steal\\w*)",
+]
+exclude = ["devices", "phishing", "malware", "scam", "fake"]
+
+[types.exchange_failure]
+label_uk = "Обвал біржі чи кредитора"
+scope = "crypto"
+base = 80
+minor = true
+urgent = true
+patterns = [
+  "(halts?|halted|pauses?|paused|suspends?|suspended|freezes?|froze|frozen|stops?|stopped|disables?|disabled) (\\w+ ){0,3}withdrawals?",
+  "withdrawals? (\\w+ ){0,3}(halted|paused|suspended|frozen|stopped|disabled)",
+  "(exchange|lender|platform|custodian|stablecoin issuer|broker)s? (\\w+ ){0,3}(insolven\\w*|bankrupt\\w*|chapter 11|liquidity crisis|bank run|collaps(e|es|ed|ing))",
+  "(insolven\\w*|bankrupt\\w*|chapter 11|bank run) (\\w+ ){0,4}(exchange|lender|platform|custodian)",
+  "files? for (chapter 11 )?bankruptcy", "bank run", "auto-?deleverag\\w+",
+]
+exclude = ["etfs?", "fund", "trust"]
+
+[types.stablecoin_depeg]
+label_uk = "Стейблкоїн втратив прив'язку"
+scope = "crypto"
+base = 80
+minor = true
+urgent = true
+patterns = [
+  "de-?peg(ged|s|ging)?", "(loses?|lost|breaks?|broke) (its |the )?(dollar |us dollar |1:1 )?peg",
+  "(usdt|tether|usdc|dai|ust|usde|fdusd|tusd|busd) (\\w+ ){0,3}(falls?|fell|drops?|dropped|slips?|slipped|plunges?|plunged|crash\\w*|sinks?|sank) (\\w+ ){0,3}(below|under|to) \\$?(1|0\\.\\d+)",
+]
+
+[types.crypto_policy]
+label_uk = "Державна політика США щодо крипти"
+scope = "crypto"
+base = 75
+urgent = true
+patterns = [
+  "(trump|president|white house|u\\.?s\\.? government|treasury) (\\w+ ){0,4}(announc\\w+|signs?|signed|orders?|ordered|creat\\w+|establish\\w*|confirm\\w*|launch\\w*) (\\S+ ){0,6}(bitcoin|crypto|digital asset)s? (strategic )?reserve",
+  "(strategic )?(bitcoin|crypto) reserve (\\w+ ){0,3}(executive order|will include|includes)",
+  "executive order (\\S+ ){0,6}(crypto\\w*|digital assets?|bitcoin|401\\(?k\\)?)",
+  "(signs?|signed|passes|passed|enacts?|enacted) (\\w+ ){0,5}(stablecoin|crypto|digital asset|market structure|genius|clarity) (act|bill|law|legislation)",
+  "(trump|president|white house) (\\w+ ){0,4}(will include|includes) (\\w+ ){0,3}(btc|eth|bitcoin|ether)",
+]
+exclude = [
+  "states?", "texas", "new hampshire", "arizona", "florida", "lawmakers?", "senators?", "brazil", "kazakhstan", "bhutan",
+  "el salvador", "pakistan", "case for", "stalls?", "lobbying", "funding", "hearing", "company", "corporate",
+]
+
+[types.etf_decision]
+label_uk = "Рішення щодо ETF"
+scope = "crypto"
+base = 55
+urgent = false
+patterns = [
+  "(sec|regulators?|commission) (\\w+ ){0,3}(approv\\w*|reject\\w*|den(y|ies|ied)|delay\\w*|postpone\\w*|greenlight\\w*|clear(s|ed)?) (\\w+ ){0,6}etfs?",
+  "(spot )?(bitcoin|ether(eum)?|btc|eth|crypto|solana|xrp) (\\w+ ){0,2}etfs? (\\w+ ){0,3}(approv\\w*|reject\\w*|denied|delayed|greenlit|begins? trading|launch(es|ed)?|debut\\w*)",
+]
+
+[types.enforcement]
+label_uk = "Регулятор чи суд проти криптокомпанії"
+scope = "crypto"
+base = 50
+minor = true
+urgent = false
+patterns = [
+  "(sec|cftc|doj|justice department|regulators?|prosecutors?|fbi|irs|treasury) (\\w+ ){0,3}(sues?|sued|charges?|charged|indict\\w*|arrests?|arrested|raid\\w*|fines?|fined|wells notice|seize[sd]?|subpoena\\w*)",
+  "(crypto|bitcoin|mining|exchange) (\\w+ )?(ban|crackdown)", "bans? (\\w+ ){0,3}(crypto\\w*|bitcoin|mining|exchanges?)",
+]
+
+[types.leadership_change]
+label_uk = "Зміна керівництва компанії"
+scope = "company"
+base = 75
+urgent = true
+patterns = [
+  "(ceo|chief executive|founder|chairman|president) (\\w+ ){0,4}(resign\\w*|steps? down|stepping down|ousted|fired|reinstat\\w+|returns|replaced|departs?|leaves|to leave|on leave)",
+  "(resign\\w*|step(s|ping)? down|ousted|fired|reinstat\\w+|replac\\w+) (\\w+ ){0,3}(as )?(ceo|chief executive|chairman)",
+  "(names?|appoints?|naming|appointed) (\\w+ ){0,4}(new |interim )(ceo|chief executive|chairman)",
+  "(ceo|chief executive|jensen huang|huang) (\\w+ ){0,6}(relationship|affair|misconduct|investigation|probe|scandal|health)",
+  "(board|directors) (\\w+ ){0,4}(replace|remove|oust|reinstate)\\w* (\\w+ ){0,3}(ceo|chief executive|huang)",
+]
+
+[types.export_controls]
+label_uk = "Експортні обмеження й політика США щодо Китаю (чипи)"
+scope = "sector"
+base = 75
+urgent = true
+patterns = [
+  "(impos\\w+|announc\\w+|tighten\\w*|expand\\w*|new|ease[sd]?|eas(es|ing)|lift\\w*|scrap\\w*|revok\\w+|requir\\w+) (\\w+ ){0,4}(chip |semiconductor |ai chip )?export (controls?|curbs?|restrictions?|ban|licen[cs]es?|rules?)",
+  "export (controls?|curbs?|restrictions?|ban) (\\w+ ){0,5}(chips?|gpus?|semiconductors?|nvidia|h20|h200)",
+  "(allow\\w*|approv\\w+|permit\\w*|halt\\w*|ban\\w*|block\\w*|stop\\w*) (\\w+ ){0,4}(h20|h200|b30a?|blackwell|nvidia|chip) (\\w+ ){0,4}(sales?|shipments?|exports?|ship) (\\w+ ){0,3}(to )?china",
+  "(china|chinese|beijing|cac|samr) (\\w+ ){0,5}(bans?|banned|blocks?|blocked|halts?|tells?|orders?|probe\\w*|investigat\\w+) (\\w+ ){0,5}(nvidia|chips?|gpus?)",
+  "(no|zero|halts?) (h20|h200|b30a?) (\\w+ ){0,3}sales", "antitrust (\\w+ ){0,3}(nvidia|chipmaker)",
+]
+exclude = ["oil", "crude", "beef", "soybeans?", "probe chip export approvals", "lawmakers?", "democrats?", "republicans?",
+  "senators?", "letter", "urges?", "hearing", "committee", "objects?", "discussions?", "smuggl\\w+", "lobby\\w*"]
+
+[types.earnings_results]
+label_uk = "Звіт компанії"
+scope = "company"
+base = 75
+urgent = true
+patterns = [
+  "(q[1-4]|quarterly|fiscal|first.quarter|second.quarter|third.quarter|fourth.quarter) (\\w+ ){0,3}(results|revenue|earnings|eps|sales|guidance)",
+  "(revenue|eps|earnings|sales|guidance|outlook) (\\w+ ){0,4}(beats?|miss(es)?|tops?|above|below|exceeds?|falls short|raises?|cuts?|reaches|of \\$|at \\$|\\$[\\d.]+)",
+  "(beats?|misses|tops) (\\w+ ){0,3}(estimates|expectations|forecasts)", "(raises?|cuts?|lowers?) (\\w+ ){0,3}(guidance|outlook|forecast)",
+]
+exclude = ["ahead of", "preview", "what to expect", "options", "implied move", "earnings date", "next week", "after earnings",
+  "will report", "to report", "earnings call", "conference call", "register", "webcast", "date"]
+
+[types.ai_sector_shock]
+label_uk = "Шок у секторі ШІ"
+scope = "sector"
+base = 60
+urgent = false
+patterns = [
+  "deepseek", "(openai|anthropic|google|meta|microsoft|amazon|oracle) (\\w+ ){0,5}(cuts?|cancels?|pauses?|halts?|slashes?) (\\w+ ){0,3}(capex|spending|orders?|data cent\\w+)",
+  "(own|in-house|custom) (ai )?chips? (\\w+ ){0,3}(replace|instead of|rival)", "ai bubble",
+]
+
+[types.company_deal]
+label_uk = "Угода чи інвестиція компанії"
+scope = "company"
+base = 45
+urgent = false
+patterns = [
+  "(invest\\w*|deal|partnership|agreement|contract|orders?|stake) (\\w+ ){0,5}\\$[\\d.,]+\\s?(b|bn|billion|trillion)",
+  "\\$[\\d.,]+\\s?(b|bn|billion|trillion) (\\w+ ){0,5}(investment|deal|partnership|order|stake)",
+]
+
+[types.large_transfer]
+label_uk = "Великі продажі чи переміщення"
+scope = "crypto"
+base = 50
+amount = true
+urgent = false
+patterns = [
+  "(mt\\.? ?gox|mtgox) (\\w+ ){0,5}(moves?|moved|transfers?|transferred|repay\\w*|distribut\\w*|sends?|sent)",
+  "(government|governments|silk road|seized) (\\w+ ){0,6}(moves?|moved|transfers?|transferred|sells?|sold|selling|dump\\w*|auction\\w*|liquidat\\w*)",
+  "whales? (\\w+ ){0,3}(moves?|moved|dump\\w*|sells?|sold|transfers?)",
+  "(strategy|microstrategy|tesla|blackrock) (\\w+ ){0,3}(sells?|sold|dump\\w*|liquidat\\w*)",
+]
+
+[types.adoption]
+label_uk = "Інституційні покупки й потоки"
+scope = "crypto"
+base = 30
+urgent = false
+patterns = [
+  "(buys?|bought|acquires?|acquired|adds?|added|purchases?|purchased) ([\\w,.$]+ ){0,4}(bitcoin|btc|ether|eth)",
+  "etfs? (\\w+ ){0,3}(inflows?|outflows?)", "(inflows?|outflows?) (\\w+ ){0,3}etfs?", "treasury (company|firm|strategy)",
+]
+
+[types.price_action]
+label_uk = "Рух ціни (уже стався)"
+scope = "market"
+base = 15
+urgent = false
+patterns = [
+  "(bitcoin|btc|ether|eth|ethereum|crypto\\w*|nvidia|nvda|stocks?|nasdaq|futures) (\\w+ ){0,4}(crash\\w*|plunge\\w*|tumble\\w*|surge\\w*|soar\\w*|jumps?|jumped|drops?|dropped|falls?|fell|rall(y|ies|ied)|dips?|dipped|slides?|slid|hits?|tops?|topped|breaks?|broke|reclaims?|sinks?|sank)",
+  "liquidat(ed|ions?)", "all[- ]time highs?", "\\bath\\b", "new highs?", "fear (and|&) greed",
+]

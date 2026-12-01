@@ -61,7 +61,7 @@ ESCALATE = _p("suspend\\w*", "slash\\w*", "withdraw\\w*", "plunge\\w*", "soar\\w
               "default", "fraud", "halt\\w*", "unexpected\\w*", "surprise\\w*")
 ESCALATE_BONUS = 15
 
-# A catastrophe for the company itself: the only portfolio news that may be pushed (docs/CRYPTO_URGENT.md).
+# A catastrophe for the company itself: the only portfolio news that may be pushed (docs/URGENT_STUDY.md).
 CATASTROPHE = _p("bankrupt\\w*", "chapter 11", "insolven\\w*", "fraud", "accounting (scandal|irregularities)",
                  r"(trading|shares) (halted|suspended)", "halts? trading", r"delist\w*", r"default(s|ed)? on",
                  r"(ceo|cfo|founder) (\w+ ){0,2}(arrested|charged|indicted)", "criminal charges", "liquidation",

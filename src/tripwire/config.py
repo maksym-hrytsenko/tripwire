@@ -67,7 +67,7 @@ class Settings:
     impact_max_adjust: int = 15
     impact_prior_events: int = 10
     market_assets_file: Path | None = None
-    crypto_rules_file: Path | None = None  # own copy of data/crypto.toml (CRYPTO_RULES_FILE)
+    urgent_rules_file: Path | None = None  # own copy of data/urgent.toml (URGENT_RULES_FILE)
     private_data_key: str | None = None
     portfolio_file: Path = Path("config/portfolio.toml")
     portfolio_interval: int = 300
@@ -172,7 +172,7 @@ def load_settings(environ: Mapping[str, str] | None = None, *, require_telegram:
         impact_max_adjust=num("IMPACT_MAX_ADJUST", 15, int),
         impact_prior_events=num("IMPACT_PRIOR_EVENTS", 10, int),
         market_assets_file=Path(assets_file) if assets_file else None,
-        crypto_rules_file=Path(env["CRYPTO_RULES_FILE"]) if env.get("CRYPTO_RULES_FILE") else None,
+        urgent_rules_file=Path(env["URGENT_RULES_FILE"]) if env.get("URGENT_RULES_FILE") else None,
         private_data_key=env.get("PRIVATE_DATA_KEY", "").strip() or None,
         portfolio_file=Path(env.get("PORTFOLIO_FILE", "config/portfolio.toml")),
         portfolio_interval=max(60, num("PORTFOLIO_INTERVAL", 300, int)),

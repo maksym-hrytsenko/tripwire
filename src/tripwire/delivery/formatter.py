@@ -72,6 +72,20 @@ def format_time(dt: datetime, tz: str) -> str:
     return local.strftime("%d.%m %H:%M")
 
 
+_ARROWS = {"up": "↑", "down": "↓", "unclear": "↕"}
+_IMPACT = {"uk": {"high": "сильний", "medium": "помірний", "low": "слабкий"},
+           "en": {"high": "strong", "medium": "moderate", "low": "weak"}}
+
+
+def direction_line(direction: dict[str, str], impact: str, lang: str = "uk") -> str:
+    """The model's view of the likely effect: "🧭 Можливий вплив: сильний · BTC ↓ · NVDA ↕"."""
+    words = _IMPACT.get(lang, _IMPACT["uk"])
+    pieces = [words.get(impact, "")] if impact else []
+    pieces += [f"{esc(a)} {_ARROWS.get(d, '↕')}" for a, d in direction.items()]
+    title = "Можливий вплив (оцінка ШІ, не прогноз)" if lang == "uk" else "Possible effect (AI estimate, not a forecast)"
+    return f"🧭 {title}: " + " · ".join(p for p in pieces if p)
+
+
 def format_alert(alert: Alert, rules: RuleBook, *, lang: str = "uk", tz: str = "Europe/Kyiv") -> str:
     labels = LABELS.get(lang, LABELS["uk"])
     topic_labels = [rules.label(t, lang) for t in alert.topics[:2]]
@@ -79,13 +93,15 @@ def format_alert(alert: Alert, rules: RuleBook, *, lang: str = "uk", tz: str = "
     if topic_labels:
         header += " · " + " / ".join(topic_labels)
     if alert.label:
-        header += " · ₿ " + alert.label
-    if alert.coins:
-        header += " · " + ", ".join(alert.coins)
+        header += " · ⚡ " + alert.label
+    if alert.assets:
+        header += " · " + ", ".join(alert.assets)
 
     parts = [esc(header), f"<b>{esc(alert.headline)}</b>"]
     if alert.summary:
         parts.append(esc(alert.summary))
+    if alert.direction or alert.impact:
+        parts.append(direction_line(alert.direction, alert.impact, lang))
     if alert.why:
         parts.append(f"🎯 {esc(alert.why)}")
 

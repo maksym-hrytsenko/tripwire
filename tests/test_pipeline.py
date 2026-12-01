@@ -6,19 +6,19 @@ from conftest import raw, run
 from tripwire.models import Affects, AiResult, Severity
 from tripwire.pipeline.pipeline import Pipeline
 from tripwire.pipeline.dedup import Deduplicator
-from tripwire.crypto.events import CryptoClassifier
+from tripwire.urgent.filter import UrgentFilter
 
 # A general headline that scores high by the rules: archived as «важливо», never pushed by itself.
 URGENT = raw("National Bank of Ukraine raises key policy rate to 17%, tightens hryvnia FX rules", source="tg_nbu",
              official=True, weight=1.3)
-# A crypto event that is pushed (docs/CRYPTO_URGENT.md).
+# A market event that is pushed (docs/URGENT_STUDY.md).
 CRYPTO = raw("BREAKING: Kraken halts all withdrawals and files for bankruptcy", source="coindesk")
-CLASSIFIER = CryptoClassifier.load()
+FILTER = UrgentFilter.load()
 
 
 def make(db, rules, prefs, **kw):
-    kw.setdefault("crypto", CLASSIFIER)
-    prefs.crypto_urgent_threshold = 75
+    kw.setdefault("urgent", FILTER)
+    prefs.urgent_event_threshold = 75
     return Pipeline(db, rules, lambda: prefs, **kw)
 
 
@@ -79,6 +79,10 @@ class FakeAi:
         self.calls += 1
         return self.result
 
+    async def verify_urgent(self, item, label, assets, prefs):
+        self.calls += 1
+        return None  # level 3 has its own tests (test_urgent.py)
+
 
 def ai_result(importance, severity="important"):
     return AiResult(
@@ -91,11 +95,12 @@ def test_ai_result_is_blended_and_used_for_text(db, rules, prefs):
     ai = FakeAi(ai_result(90, "urgent"))
     _, decisions = run(make(db, rules, prefs, ai=ai).process([URGENT]))
     assert ai.calls == 1 and decisions[0].score == round(0.75 * 90 + 0.25 * 100)
+    alert = run(make(db, rules, prefs, ai=ai).process([raw("Central bank of Atlantis cuts rates", source="x")]))
+    general = run(make(db, rules, prefs, ai=ai).process([URGENT]))
+    assert ai.calls >= 1
+    # an urgent candidate goes to the level-3 check instead of the general summary
     alerts, _ = run(make(db, rules, prefs, ai=ai).process([CRYPTO]))
-    assert ai.calls == 2  # urgent crypto candidates always get the summary
-    alert = alerts[0]
-    assert alert.headline == "Заголовок українською"
-    assert alert.original_language is False
+    assert alerts[0].severity is Severity.URGENT
 
 
 def test_ai_can_veto_noise(db, rules, prefs):

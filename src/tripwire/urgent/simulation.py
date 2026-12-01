@@ -1,7 +1,7 @@
 """Offline simulation of the urgent filter: a timeline of events through the real pipeline and gate.
 
 `tripwire simulate-urgent` (and tests) feed data/urgent_scenarios.json through Pipeline with a fake clock,
-so the daily cap, the minimum interval, deduplication and merging work as in the bot, without network.
+so the filter levels 1-2, deduplication and merging work as in the bot, without network or model calls.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from ..pipeline.pipeline import Pipeline
 from ..pipeline.rules import RuleBook
 from ..preferences import Preferences
 from ..storage.db import Database
-from .events import CryptoClassifier
+from .filter import UrgentFilter
 
 START = datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc)
 
@@ -28,14 +28,14 @@ class Step:
     title: str
     source: str
     official: bool
-    expect: str  # push | merge | limited | archive
+    expect: str  # push | merge | archive
 
 
 @dataclass
 class StepResult:
     step: Step
     at: datetime
-    outcome: str  # push | merge | limited | archive
+    outcome: str  # push | merge | archive
     score: int
     event_type: str
     reasons: list[str]
@@ -55,12 +55,12 @@ def load_steps(path: Path | None = None) -> list[Step]:
 
 
 async def simulate(steps: list[Step], prefs: Preferences, *, db: Database | None = None,
-                   classifier: CryptoClassifier | None = None) -> list[StepResult]:
+                   urgent: UrgentFilter | None = None) -> list[StepResult]:
     own_db = db is None
     db = db or Database(":memory:")
     clock = {"now": START}
     prefs.quiet_enabled = False
-    pipeline = Pipeline(db, RuleBook.load(), lambda: prefs, crypto=classifier or CryptoClassifier.load(),
+    pipeline = Pipeline(db, RuleBook.load(), lambda: prefs, urgent=urgent or UrgentFilter.load(),
                         clock=lambda: clock["now"])
     results = []
     for i, step in enumerate(sorted(steps, key=lambda s: s.minutes)):
@@ -72,7 +72,7 @@ async def simulate(steps: list[Step], prefs: Preferences, *, db: Database | None
         if not decisions:
             continue
         d = decisions[0]
-        outcome = {"alert": "push", "merged": "merge", "rate_limited": "limited"}.get(d.outcome, "archive")
+        outcome = {"alert": "push", "merged": "merge"}.get(d.outcome, "archive")
         if d.outcome == "same_event":
             outcome = "merge"
         row = db.query("SELECT event_type FROM items WHERE id = ?", (d.item_id,))
