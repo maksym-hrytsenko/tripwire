@@ -122,7 +122,7 @@ class PortfolioService:
                 outcome[h.ticker] = f"ok, {len(updates[h.ticker])}"
             except Exception as exc:
                 outcome[h.ticker] = f"{type(exc).__name__}"
-                log.warning("ETF holdings refresh failed", extra={"error": f"{h.ticker}: {type(exc).__name__}"})
+                log.warning("ETF holdings refresh failed", extra={"error": type(exc).__name__})  # no ticker in logs
         if updates:
             def edit(p: Portfolio) -> None:
                 for h in p.holdings:

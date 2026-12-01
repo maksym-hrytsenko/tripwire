@@ -360,7 +360,7 @@ class App:
                             png, data, notes = await self.charts.chart(ticker)
                             await self.telegram.send_photo(self.settings.owner_id, png, chart_caption(data, notes))
                         except Exception:
-                            log.warning("summary chart failed", extra={"error": ticker})
+                            log.warning("summary chart failed", extra={"error": "chart"})  # no ticker in logs
             except Exception:
                 log.exception("chart summary failed")
             await self._sleep(300)

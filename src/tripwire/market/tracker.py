@@ -116,7 +116,7 @@ class ReactionTracker:
             try:
                 bars = await self.router.get(provider).bars(symbol, interval, start, end)
             except Exception as exc:
-                log.warning("price fetch failed", extra={"source": provider, "error": f"{symbol}: {exc}"[:300]})
+                log.warning("price fetch failed", extra={"source": provider, "error": type(exc).__name__})  # no symbol: may be a holding
                 for row in group:
                     self._retry(row, now)
                 continue

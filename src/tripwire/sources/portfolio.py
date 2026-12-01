@@ -18,6 +18,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Callable
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -144,8 +145,9 @@ class PortfolioSource:
                     items.extend(parse(response))
                 except Exception as exc:
                     errors += 1
-                    log.warning("portfolio feed failed", extra={"source": self.info.id,
-                                                                "error": f"{holding.ticker}: {type(exc).__name__}"})
+                    # never the ticker: holdings stay out of the logs (CLAUDE.md, personal data)
+                    log.warning("portfolio feed failed", extra={"source": self.info.id, "feed": urlsplit(url).hostname,
+                                                                "error": type(exc).__name__})
                 if self.pause:
                     await asyncio.sleep(self.pause)
         if attempts and errors == attempts:
