@@ -1,6 +1,6 @@
 PY ?= .venv/bin/python
 
-.PHONY: venv test simulate simulate-urgent simulate-market crypto-backtest tax-demo check-sources run run-sim docker
+.PHONY: venv test simulate simulate-urgent simulate-market study tax-demo check-sources run run-sim docker
 
 venv:
 	python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
@@ -14,8 +14,10 @@ simulate:
 simulate-urgent:
 	$(PY) -m tripwire simulate-urgent --strict
 
-crypto-backtest:
-	$(PY) -m tripwire crypto-research analyze && $(PY) -m tripwire crypto-research backtest
+# The urgent study on already downloaded data (docs/URGENT_STUDY.md, "Як повторити" for the downloads).
+study:
+	$(PY) -m analysis.moves && $(PY) -m analysis.attribute --z 6 && $(PY) -m analysis.build_filter \
+		&& $(PY) -m analysis.backtest && $(PY) -m analysis.backtest --sweep && $(PY) -m analysis.report > /dev/null
 
 simulate-market:
 	$(PY) -m tripwire simulate-market
