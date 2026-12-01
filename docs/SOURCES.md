@@ -4,7 +4,7 @@
 
 ## Вибірковий набір (за замовчуванням)
 
-Увімкнено лише джерела, які пишуть рідко й по суті: Білий дім (Presidential Actions), ФРС, ЄЦБ, USTR, OFAC, MarketWatch Bulletins, Telegram `@financialjuice` і `@nbu_ua`. Менше новин означає менше викликів ШІ. Решта джерел з таблиць нижче лишається в `config/sources.toml` з рядком `enabled = false`: видаліть його, щоб увімкнути джерело.
+Увімкнено лише джерела, які пишуть рідко й по суті: Білий дім (Presidential Actions), ФРС, ЄЦБ, USTR, OFAC, SEC, MarketWatch Bulletins, Telegram `@financialjuice` і `@nbu_ua`. Для термінових криптоподій ([CRYPTO_URGENT.md](CRYPTO_URGENT.md)) додано CoinDesk, The Block, Cointelegraph і Telegram `@wublockchainenglish`: вони пишуть часто, але самі по собі нічого не надсилають, лише дають класифікатору шанс побачити злам, крах біржі чи рішення SEC за хвилини. Менше новин означає менше викликів ШІ. Решта джерел з таблиць нижче лишається в `config/sources.toml` з рядком `enabled = false`: видаліть його, щоб увімкнути джерело.
 
 ## Висновок
 
@@ -51,6 +51,19 @@
 | Al Jazeera | RSS | 5–15 хв | висока | так | так, некомерційне | ✅ | геополітика |
 | Reuters, AP, Bloomberg | публічних RSS/API немає | секунди (термінали) | дуже висока | ні | лише платні контракти (LSEG, Bloomberg Terminal ≈ $30 тис./рік) | ❌ | недоступно для особистого проєкту |
 | Google News RSS | RSS пошуку | 5–30 хв | середня | так | сіра зона умов | ❌ | повільно, дубляж |
+
+### Криптовалюти (з 01.12.2026)
+
+| Джерело | Спосіб | Затримка | Надійність | Безкошт. | Особисте | v1 | Примітки |
+|---|---|---|---|---|---|---|---|
+| CoinDesk | RSS `coindesk.com/arc/outboundfeeds/rss/` | 1–10 хв | висока | так | так, некомерційне | ✅ | `coindesk` |
+| The Block | RSS `theblock.co/rss.xml` | 1–10 хв | висока | так | так, некомерційне | ✅ | `theblock` |
+| Cointelegraph | RSS `cointelegraph.com/rss` | 5–15 хв | середня | так | так, некомерційне | ✅ | `cointelegraph`, вага 0.9 |
+| Decrypt | RSS `decrypt.co/feed` | 5–15 хв | середня | так | так, некомерційне | вимкнено | дублює попередні |
+| Wu Blockchain | Telegram `t.me/s/wublockchainenglish` | секунди–хвилини | середня-висока | так | так | ✅ | `tg_wublockchain`: хаки, біржі, Азія |
+| SEC | RSS | хвилини | висока | так | так, з `HTTP_USER_AGENT` | ✅ | рішення щодо ETF, позови |
+| CryptoPanic | API | хвилини | агрегатор | ключ, безкоштовний план без історії | так | ❌ | історія лише в платних планах |
+| Whale Alert, статуси бірж | API / Telegram | секунди | висока | частково | так | ❌ | план: [ROADMAP.md](ROADMAP.md) |
 
 ### Фінансові API
 

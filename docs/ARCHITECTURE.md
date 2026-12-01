@@ -19,10 +19,13 @@
                  market/stats.py         поправка ±15 за історичним реальним впливом типу події й джерела
                  pipeline/ai.py          лише якщо оцінка ≥ AI_MIN_RULE_SCORE: важливість, переказ, вплив
                             │ AiResult (кеш, денний бюджет)
-                 pipeline/pipeline.py    підсумкова оцінка, рівень, фільтр тем → Alert
+                 pipeline/pipeline.py    підсумкова оцінка, рівень (загальні ≤ «важливо»), фільтр тем
+                 crypto/events.py        тип криптоподії й оцінка (data/crypto.toml) → кандидат у «терміново»
+                 pipeline/gate.py        ліміти: N на 24 год, інтервал, об'єднання тієї самої події → Alert
                             │  └──→ market/tracker.py  «важливо» і вище: виміри реакції ринку 5 хв / 1 год / 1 день
                             │
-                 delivery/notifier.py    звук/тихо, тихі години, пауза, ліміт 1 повідомлення/с
+                 delivery/notifier.py    звук/тихо, тихі години, пауза, 1 повідомлення/с; дописує інші джерела
+                                         у вже надіслане повідомлення (editMessageText)
                  delivery/formatter.py   HTML-повідомлення uk/en
                  delivery/telegram.py    Bot API (sendMessage, getUpdates)
 ```
@@ -33,7 +36,7 @@
 
 ```
 pipeline: кожна оцінена новина → items (заголовок, переказ ШІ, теми, тип події, позначка портфеля, оцінка, рівень)
-          надсилається лише Severity.URGENT (PUSH_SEVERITY), загальні й портфельні однаково
+          надсилається лише Severity.URGENT (PUSH_SEVERITY): криптоподії й катастрофи портфеля після pipeline/gate.py
 /news → news/archive.py   період · рівень · тема · портфель · рух ринку (reactions, |z| ≥ IMPACT_Z) → 5 на сторінку
 «🌐» → news/translate.py  заголовок і опис (або сторінка статті) → модель → кеш ai_cache, денний бюджет ШІ
 ```
@@ -56,6 +59,26 @@ Alert / «важливо» ──→ market/tracker.py   рядки reactions (p
 
 Деталі, формули й провайдери: [MARKET_DATA.md](MARKET_DATA.md).
 
+## Термінові: криптоподії й ліміти
+
+```
+кожна новина → crypto/events.py   тип: 🔴 можуть бути терміновими — злам ≥ $1 млрд, крах біржі, депег, резерв США,
+                                  митний шок, позапланове рішення ЦБ, макрошок; ⚪ лише архів — ETF, регулятори,
+                                  політика, санкції, збій мережі, великі продажі, планові ЦБ, покупки, рух ціни
+                                  + сума $, «несподівано», офіційне джерело − спекуляція − наслідки − звіти − частковість
+                                  − дрібний гравець − думки; винятки типу; монети з налаштувань
+               market (живий зворотний зв'язок) ±15 до оцінки типу
+               оцінка ≥ crypto_urgent_threshold і тип urgent → pipeline/gate.py
+                   merge   та сама подія за 6 год → рядок «Також» у першому повідомленні (і слабші дописи про неї)
+                   limited ліміт на 24 год, інтервал або та сама подія за 14 днів → 🟠 в архіві
+                   push    → Alert(channel="crypto", why="Чому терміново…")
+crypto/history.py · crypto/research.py   tripwire crypto-research fetch|analyze|backtest: дослідження, з якого
+                                          взято типи й бали (docs/CRYPTO_URGENT.md)
+crypto/simulation.py                      tripwire simulate-urgent: часова лінія подій через справжні pipeline і gate
+```
+
+Деталі: [CRYPTO_URGENT.md](CRYPTO_URGENT.md).
+
 ## Портфель і особисті дані
 
 ```
@@ -65,7 +88,8 @@ config/portfolio.toml ─(перший старт)─→ private/store.py   data
 sources/portfolio.py   EDGAR (8-K, 10-Q, Form 4, 13D) · Yahoo RSS · Finnhub · IR RSS, тикер у кожній новині
                                               │ RawItem(tickers, event_hint)
 pipeline: portfolio/matcher.py   тикер / $AAPL / назва → позиції й складові ETF, тип події (portfolio/events.py)
-          оцінка портфеля → власні пороги; надсилається лише «терміново» → Alert(channel="portfolio", portfolio=…)
+          оцінка портфеля → власні пороги архіву; надсилається лише катастрофа в прямій позиції ≥ 10 %
+          (оцінка ≥ 90, банкрутство, шахрайство, зупинка торгів…) → Alert(channel="portfolio", why=…)
 notifier: тихі години портфеля · formatter: 💼 частка в портфелі · market: тип portfolio:<kind>, акція компанії
 ```
 
@@ -172,7 +196,7 @@ app.chart_summary_loop        щодня/щотижня за підпискою
 
 | Оцінка | Рівень | Доставка |
 |---|---|---|
-| ≥ 80 (`urgent_threshold`) | 🔴 терміново | зі звуком; у тихі години за `/quiet urgent` |
+| ≥ 80 (`urgent_threshold`) | 🔴 в архіві | загальні новини не надсилаються, лише `/news` |
 | ≥ 55 (`important_threshold`) | 🟠 важливо | не надсилається, зберігається; `/news` |
 | < 55 | до відома | лише зберігається |
 
