@@ -31,7 +31,22 @@
                  delivery/telegram.py    Bot API (sendMessage, getUpdates)
 ```
 
-Паралельно працюють: цикл `getUpdates` (команди бота, `bot/handlers.py`), обслуговування (зведення після тихих годин, очищення бази), цикл ринкових вимірів (`market_loop`, щохвилини) і HTTP-сервер `/health` та `/metrics` (`monitoring/health.py`).
+Паралельно працюють: цикл `getUpdates` (команди бота, `bot/handlers.py`), обслуговування (зведення після тихих годин, очищення бази, квартальне нагадування про перегляд фільтра), цикл ринкових вимірів (`market_loop`, щохвилини), перевірка цілей `/target` (раз на 10 хв), скринька звітів брокера (IMAP, якщо налаштовано) і HTTP-сервер `/health` та `/metrics` (`monitoring/health.py`).
+
+Спростування: заперечення вже надісланої термінової події (`pipeline/gate.py`, `refuted_by`) не проходить звичайний шлях. Воно приходить відповіддю під те саме повідомлення (`delivery/notifier.py`).
+
+## Сторінка аналітики (окремі процеси)
+
+```
+analytics/build.py   (раз, локально)  дампи Binance + Yahoo + результати analysis/ → data/analytics.db
+analytics/update.py  (таймер, 10 хв)  нові свічки, нові рухи (analytics/detect.py = метод analysis/moves.py),
+                                      новини з бази бота, атрибуція analysis/attribute.py, рішення urgent/filter.py
+analytics/server.py  (сервіс)         127.0.0.1:8090 ← Caddy (HTTPS) ← Telegram Mini App / браузер
+                                      доступ: підпис initData або особисте посилання (src/tripwire/webapp.py)
+analytics/web/                        сторінка: canvas-графіки, фільтри, панель події (без сторонніх бібліотек)
+```
+
+Бот не імпортує `analytics/`: він лише будує посилання й кнопки (`webapp.py`, `bot/analytics_commands.py`, кнопка «📈 Графік» у `delivery/notifier.py`) і читає `analytics.db` лише для квартального нагадування (`monitoring/review.py`). Докладно: [ANALYTICS.md](ANALYTICS.md).
 
 ## Новини за запитом
 
@@ -151,10 +166,12 @@ app.chart_summary_loop        щодня/щотижня за підпискою
 | `storage/` | SQLite: новини, кластери подій, налаштування, стан джерел, кеш і витрати ШІ, відкладені сповіщення |
 | `private/` | зашифроване сховище особистих даних (`data/private.enc`) |
 | `portfolio/` | моделі позицій і складових ETF, сервіс (сховище, CIK, оновлення ETF), склад ETF з CSV, типи подій компаній, зіставлення новин з портфелем |
-| `broker/` | читання звітів брокера (`trading212_pdf`, `formats`), нормалізований пакет (`models`), імпорт з підтвердженням і зашифрованими копіями файлів (`importer`), щомісячні нагадування (`reminders`) |
+| `broker/` | читання звітів брокера (`trading212_pdf`, `formats`), нормалізований пакет (`models`), імпорт з підтвердженням і зашифрованими копіями файлів (`importer`), щомісячні нагадування (`reminders`), скринька звітів IMAP (`mailbox`) |
 | `charts/` | дані графіка позиції й зведення (`service`), малювання PNG (`render`) |
 | `tax/` | лоти, продажі й дивіденди (`models`), чеські правила (`czech`), курси ЧНБ (`fx`), імпорт CSV брокерів (`importers`), сервіс з нагадуваннями (`service`) |
-| `monitoring/` | JSON-логи з маскуванням секретів, метрики, health-сервер |
+| `monitoring/` | JSON-логи з маскуванням секретів, метрики, health-сервер, квартальне нагадування про перегляд фільтра (`review`) |
+| `urgent/` | фільтр термінових: правила (`events`), сюрпризи макроданих (`macro`), схожість на зразки (`similarity`), власні зразки з живого зворотного зв'язку (`learning`), фасад (`filter`), симуляція |
+| `webapp.py` | доступ до сторінки аналітики: підписані посилання, перевірка Telegram Mini App |
 | `app.py` | збирає все докупи й керує задачами |
 | `__main__.py` | CLI: `run`, `simulate`, `simulate-market`, `tax`, `broker`, `keygen`, `check-sources`, `healthcheck` |
 

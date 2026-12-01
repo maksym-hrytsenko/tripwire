@@ -100,6 +100,21 @@ ssh root@<server> 'chown bot:bot /home/bot/tripwire/.env && chmod 600 /home/bot/
 | `REACTION_WINDOWS` | ні | `5m,1h,1d` | вікна виміру |
 | `IMPACT_Z` / `IMPACT_MAX_ADJUST` / `IMPACT_PRIOR_EVENTS` | ні | `2.0` / `15` / `10` | поріг впливу, максимальна поправка, «вага» правил на старті |
 | `MARKET_ASSETS_FILE` | ні | – | власний список активів і барометрів |
+| `ANALYTICS_URL` | ні | – | HTTPS-адреса сторінки аналітики (`https://<host>/analytics/`); задається drop-in systemd, а не в `.env` ([ANALYTICS.md](ANALYTICS.md)) |
+| `IMAP_HOST` / `IMAP_USER` / `IMAP_PASSWORD` / `IMAP_SENDERS` | ні | – / – / – / `trading212.com` | скринька звітів брокера ([BROKER_IMPORT.md](BROKER_IMPORT.md)) |
+
+## Сторінка аналітики
+
+Сторінка й оновлення за розкладом ставляться разом із ботом (`deploy.sh`: `tripwire-analytics.service`, `tripwire-analytics-update.timer`). Один раз потрібно три речі (докладно в [ANALYTICS.md](ANALYTICS.md)):
+- база `data/analytics.db`, зібрана локально командою `make analytics-build`;
+- фрагмент Caddy `deploy/Caddyfile.analytics`;
+- drop-in з `ANALYTICS_URL`.
+
+Перевірка:
+
+```sh
+curl -s localhost:8090/analytics/api/health
+```
 
 ## Health і логи
 
