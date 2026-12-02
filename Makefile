@@ -18,7 +18,8 @@ simulate-urgent:
 # The urgent study on already downloaded data (docs/URGENT_STUDY.md, "Як повторити" for the downloads).
 study:
 	$(PY) -m analysis.moves && $(PY) -m analysis.attribute --z 6 && $(PY) -m analysis.build_filter \
-		&& $(PY) -m analysis.backtest && $(PY) -m analysis.backtest --sweep && $(PY) -m analysis.report > /dev/null
+		&& $(PY) -m analysis.backtest && $(PY) -m analysis.backtest --sweep && $(PY) -m analysis.report > /dev/null \
+		&& $(PY) -m analysis.significant && $(PY) -m analysis.impact_study
 
 # Quarterly review: fresh data, then the study, the macro surprises and the analytics page's study events.
 study-refresh:
