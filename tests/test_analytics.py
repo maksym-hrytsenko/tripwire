@@ -344,3 +344,85 @@ def test_quarterly_review_reminder_once_per_quarter_with_live_stats(db, tmp_path
     assert "Пропусків із відомою причиною: 1" in text
     assert review.check(db, tmp_path / "analytics.db", now) is None  # once per quarter
     assert review.due_quarter(datetime(2027, 2, 1).date(), None) is None
+
+
+# --- significant moves (absolute thresholds, docs/MOVES_STUDY.md) ---------------------------------------------
+
+
+def test_significant_moves_jump_drift_and_noise():
+    from analytics.detect import significant_events, significant_moves
+
+    step = 15 * MINUTE
+    times = [T0 + i * step for i in range(4 * 24 * 20)]
+    flat = [100.0 + (0.3 if i % 2 else -0.3) for i in range(len(times))]
+    assert significant_moves("BTC", times, flat, 5.0) == []  # wiggles below the threshold never count
+    jump = list(flat)
+    k = 4 * 24 * 5
+    for i in range(k, len(jump)):  # -8 % within an hour on day 5, then flat
+        jump[i] = 92.0 + (0.3 if i % 2 else -0.3) if i >= k + 4 else 100.0 - 2.0 * (i - k + 1)
+    for i in range(k + 4 * 24 * 7, len(jump)):  # a slow recovery of +7 % over 3 days, a week later
+        jump[i] = min(98.5, 92.0 + 0.1 * (i - k - 4 * 24 * 7))
+    moves = significant_moves("BTC", times, jump, 5.0)
+    down = next(m for m in moves if m["direction"] == "down")
+    assert down["reaction"] == "instant" and down["reach"] <= 3600 and abs(down["onset"] - times[k - 1]) <= step
+    assert down["windows"]["4h"] <= -7 and down["outcome"] == "held"
+    up = next(m for m in moves if m["direction"] == "up")
+    assert up["reaction"] == "drift" and up["reach"] > 4 * 3600
+    eth = [dict(down, asset="ETH", pct=down["pct"] - 1, onset=down["onset"] + 600)]
+    events = significant_events({"BTC": [down], "ETH": eth})
+    assert len(events) == 1 and set(events[0]["assets"]) == {"BTC", "ETH"} and events[0]["lead"] == "ETH"
+
+
+def test_significant_attribution_looks_back_hours_for_jumps():
+    from analytics.live import attribute_significant, catch_window
+
+    onset = T0 + 10 * HOUR
+    heads = [Headline(onset - 40 * 60, "fj", "Trump imposes 100% tariffs on all Chinese imports effective immediately",
+                      "https://t.me/financialjuice/2", "FinancialJuice"),
+             Headline(onset - 30 * HOUR, "fj", "Trump imposes 25% tariffs on EU cars", "", "FinancialJuice")]
+    confidence, category, cause, news = attribute_significant("crypto", onset, "instant", heads,
+                                                              {"tariff_shock": {"lift": 3.0}})
+    assert confidence == "strong" and category == "tariff_shock" and cause["lag_h"] < 0
+    assert len(news) == 1  # 30 hours before an instant jump is outside its window
+    _, _, _, drift_news = attribute_significant("crypto", onset, "drift", heads, {"tariff_shock": {"lift": 3.0}})
+    assert len(drift_news) == 2  # a drift looks two days back
+    assert catch_window({"onset": onset, "reaction": "instant", "reach": 1800}) == (onset - 3600, onset + 1800)
+
+
+def test_impact_and_criteria_endpoints(tmp_path):
+    import json as _json
+
+    from tripwire.market.alert_impact import SCHEMA as IMPACT
+    from tripwire.storage import Database
+
+    bot_db = Database(tmp_path / "tripwire.db")
+    bot_db.ensure_schema(IMPACT)
+    now = datetime.now(UTC)
+    bot_db.execute("INSERT INTO alert_impact (item_id, title, event_type, label, asset, provider, symbol, threshold, "
+                   "sent_at, changes, max_up, max_down, reach_s, reaction, outcome, verdict) VALUES "
+                   "('a', 'Example alert', 'urgent:war_major', 'Війна', 'BTC', 'binance', 'BTCUSDT', 5, ?, ?, 0.5, "
+                   "-6.2, 7200, 'instant', '', 'pending')", ((now - timedelta(days=2)).isoformat(),
+                                                             _json.dumps({"1h": -2.0, "24h": -6.0})))
+    bot_db.set_json("preferences", {"impact_thresholds": {"BTC": 5.0}, "urgent_event_threshold": 75})
+    store = sample_store()
+    store.set_meta("threshold_table", [{"asset": "BTC", "threshold": 5.0, "moves": 10}])
+    server, base = serve(store, Access(TOKEN, OWNER, tmp_path / "tripwire.db"))
+    try:
+        from analytics.server import Api
+
+        api = Api(store, tmp_path / "tripwire.db")
+        status, data = api.impact({"days": ["30"]})
+        assert status == 200 and data["summary"]["alerts"] == 1 and data["summary"]["affected"] == 1
+        assert data["rows"][0]["verdict"] == "affected" and data["rows"][0]["changes"]["24h"] == -6.0
+        assert api.impact({"days": ["x"]})[0] == 400
+        crit = api.criteria()
+        assert crit["prefs"]["impact_thresholds"] == {"BTC": 5.0} and crit["threshold_table"][0]["moves"] == 10
+        assert any(t["id"] == "export_controls" and not t["urgent"] for t in crit["types"])
+        link = "Bearer " + sign_link(TOKEN, OWNER)
+        assert get(base + "/analytics/api/impact?days=all")[0] == 401
+        assert get(base + "/analytics/api/criteria", link)[0] == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+        store.close()
+        bot_db.close()

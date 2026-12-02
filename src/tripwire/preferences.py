@@ -64,6 +64,15 @@ class Preferences:
     urgent_event_threshold: int = 75  # filter score (rules + similarity) for an urgent candidate
     urgent_ai_verify: bool = True  # the model confirms candidates (when AI is on and a key is set)
     urgent_merge_hours: int = 6  # a related item within this time is appended to the earlier message
+    # Real impact of urgent alerts (market/alert_impact.py, /report): a move of at least this many % within 7 days
+    # after the news means the alert mattered. BTC/ETH 5 %, NVDA 7 % (docs/MOVES_STUDY.md); others: 5 % crypto, 7 %.
+    impact_thresholds: dict[str, float] = field(default_factory=lambda: {"BTC": 5.0, "ETH": 5.0, "NVDA": 7.0})
+    impact_weekly: bool = True  # a short summary once a week
+    impact_weekly_day: int = 0  # 0 = Monday
+    impact_weekly_time: str = "09:00"
+    # Scheduled news digests (/digest): {"time": "08:00", "days": "daily|weekdays|weekly", "level": "i|a",
+    # "portfolio": bool, "last": "YYYY-MM-DD"}
+    digests: list[dict] = field(default_factory=list)
     # Portfolio news push only for a catastrophe at a large direct holding, with the reason in the message.
     portfolio_push_enabled: bool = True
     portfolio_push_threshold: int = 90

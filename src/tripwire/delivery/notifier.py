@@ -53,6 +53,7 @@ class Notifier:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self.gate = gate or UrgentGate(db)
         self.analytics_url = analytics_url
+        self.on_urgent: Callable[[Alert], None] | None = None  # e.g. measure the real price impact afterwards
         self._lock = asyncio.Lock()
         self._last_sent = 0.0
 
@@ -165,6 +166,11 @@ class Notifier:
                 if alert.severity >= Severity.URGENT:
                     message_id = result.get("message_id") if isinstance(result, dict) else None
                     self.gate.attach_message(alert.item.id, message_id, text, markup)
+                    if self.on_urgent is not None:
+                        try:
+                            self.on_urgent(alert)
+                        except Exception:
+                            log.exception("impact scheduling failed")
             except Exception:
                 self.metrics.inc("delivery_errors")
                 log.exception("delivery failed", extra={"item": alert.item.id})

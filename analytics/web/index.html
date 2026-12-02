@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <title>Tripwire · різкі рухи й новини</title>
+  <title>Tripwire · аналітика</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="chart.js" defer></script>
@@ -12,84 +12,203 @@
 </head>
 <body>
   <header class="top">
-    <div>
-      <h1>Різкі рухи й новини</h1>
+    <div class="brand">
+      <h1>Tripwire · аналітика</h1>
       <p class="sub" id="status">Завантаження…</p>
     </div>
-    <button type="button" class="ghost" id="toggle-filters" aria-expanded="true" aria-controls="filters">Фільтри</button>
   </header>
 
-  <section class="filters" id="filters" aria-label="Фільтри">
-    <div class="presets" role="group" aria-label="Період">
-      <button type="button" data-days="1">1Д</button>
-      <button type="button" data-days="7">1Т</button>
-      <button type="button" data-days="30">1М</button>
-      <button type="button" data-days="91">3М</button>
-      <button type="button" data-days="365">1Р</button>
-      <button type="button" data-days="0">Усе</button>
-    </div>
-    <label>Актив
-      <select id="f-asset">
-        <option value="">Усі</option><option>BTC</option><option>ETH</option><option>NVDA</option>
-      </select>
-    </label>
-    <label>Напрямок
-      <select id="f-dir">
-        <option value="">Обидва</option><option value="up">▲ Зростання</option><option value="down">▼ Падіння</option>
-      </select>
-    </label>
-    <label>Причина
-      <select id="f-cat"><option value="">Усі типи</option></select>
-    </label>
-    <label class="range">Сила |z| ≥ <output id="f-z-out">6</output>
-      <input type="range" id="f-z" min="6" max="20" step="0.5" value="6">
-    </label>
-    <label>Новина
-      <select id="f-news">
-        <option value="">Усі</option><option value="yes">З новиною-причиною</option><option value="no">Без явної новини</option>
-      </select>
-    </label>
-    <label>Фільтр бота
-      <select id="f-bot">
-        <option value="">Усі</option><option value="push">Визнав терміновими</option><option value="miss">Пропустив</option>
-      </select>
-    </label>
-  </section>
+  <nav class="tabs" id="tabs" aria-label="Розділи">
+    <a href="#overview" data-section="overview">Огляд</a>
+    <a href="#charts" data-section="charts">Графіки</a>
+    <a href="#events" data-section="events">Події</a>
+    <a href="#impact" data-section="impact">Реальний вплив</a>
+    <a href="#alerts" data-section="alerts">Сповіщення</a>
+    <a href="#criteria" data-section="criteria">Критерії</a>
+  </nav>
 
-  <section class="legend" aria-label="Позначення">
-    <span><i class="lg tri up"></i>▲ ріст / <i class="lg tri down"></i>▼ падіння, розмір = сила руху</span>
-    <span><i class="lg dot news"></i>знайдено новину-причину</span>
-    <span><i class="lg dot none"></i>без явної новини</span>
-    <span><b class="bolt">ϟ</b>бот надіслав би термінове</span>
-  </section>
-
-  <main>
-    <section class="block" id="block-crypto">
-      <div class="chart-head"><h2>BTC/USDT</h2><span class="res" id="res-BTC"></span></div>
-      <canvas class="chart" id="chart-BTC" tabindex="0" aria-label="Графік BTC"></canvas>
-      <div class="chart-head"><h2>ETH/USDT</h2><span class="res" id="res-ETH"></span></div>
-      <canvas class="chart" id="chart-ETH" tabindex="0" aria-label="Графік ETH"></canvas>
-    </section>
-    <section class="block" id="block-nvda">
-      <div class="chart-head"><h2>NVDA</h2><span class="res" id="res-NVDA"></span>
-        <span class="hint">годинні свічки з торгами до й після біржі; 15-хвилинні — з грудня 2026</span></div>
-      <canvas class="chart" id="chart-NVDA" tabindex="0" aria-label="Графік NVDA"></canvas>
+  <main id="main">
+    <!-- Огляд -->
+    <section class="page" id="page-overview" aria-labelledby="h-overview">
+      <div class="page-head">
+        <h2 id="h-overview">Огляд</h2>
+        <p class="lead">Що сталося за останні 30 днів: значущі рухи, сповіщення бота й чи рухалась після них ціна.</p>
+        <details class="hint"><summary>Як читати</summary>
+          <p>Значущий рух — зміна від порогу: BTC і ETH 5 %, NVDA 7 % (менші рухи — звичайна волатильність).
+            «Миттєвий» — поріг досягнуто за 4 години, «дрейф» — за кілька днів. Сповіщення «вплинуло», якщо ціна
+            змінилась на поріг протягом доби після нього.</p></details>
+      </div>
+      <div class="tiles" id="ov-tiles"></div>
+      <div class="grid2">
+        <div class="card"><h3>Останні значущі рухи</h3><ul class="rows" id="ov-moves"></ul>
+          <a class="more" href="#events">Усі події →</a></div>
+        <div class="card"><h3>Останні сповіщення і їх вплив</h3><ul class="rows" id="ov-alerts"></ul>
+          <a class="more" href="#alerts">Уся історія →</a></div>
+      </div>
+      <div class="card quick">
+        <h3>Швидко</h3>
+        <button type="button" data-go="charts" data-group="crypto" data-days="7">Графік BTC + ETH за тиждень</button>
+        <button type="button" data-go="charts" data-group="nvda" data-days="30">Графік NVDA за місяць</button>
+        <button type="button" class="ghost" data-go="impact">Реальний вплив за місяць</button>
+        <button type="button" class="ghost" data-go="criteria">Критерії й пороги</button>
+      </div>
     </section>
 
-    <section class="summary" aria-label="Підсумок за фільтрами">
-      <div class="tiles" id="tiles"></div>
-      <div class="months">
-        <div class="chart-head"><h2>Події за місяцями</h2>
-          <span class="keys"><i class="lg sq news"></i>з новиною <i class="lg sq none"></i>без явної новини</span></div>
+    <!-- Графіки -->
+    <section class="page" id="page-charts" aria-labelledby="h-charts" hidden>
+      <div class="page-head">
+        <h2 id="h-charts">Графіки</h2>
+        <p class="lead">Свічки з усіма значущими рухами, новинами-причинами й сповіщеннями бота. Клік на мітку — деталі.</p>
+        <details class="hint"><summary>Як читати й керувати</summary>
+          <p>▲/▼ — рух від порогу, розмір — величина, підпис — %. Заповнений трикутник — миттєвий рух, контур —
+            дрейф за дні. Синя крапка — знайдено новину-причину, сірий кружечок — без явної новини. Дзвіночок угорі —
+            сповіщення бота: зелений — ціна рухнула на поріг за добу, жовтий — лише за дні, сірий — без руху.</p>
+          <p>Масштаб: кнопки діапазону, поля дат, − / +, колесо миші, щипок двома пальцями, подвійний клік.
+            Прокрутка: перетягування або ← / →. Свічки добираються до масштабу самі («Авто») або вручну.</p></details>
+      </div>
+      <div class="toolbar" role="toolbar" aria-label="Керування графіком">
+        <div class="seg" role="group" aria-label="Актив">
+          <button type="button" data-group="crypto" class="on">BTC + ETH</button>
+          <button type="button" data-group="nvda">NVDA</button>
+        </div>
+        <div class="seg" role="group" aria-label="Діапазон">
+          <button type="button" data-days="1">1Д</button><button type="button" data-days="7">1Т</button>
+          <button type="button" data-days="30">1М</button><button type="button" data-days="91">3М</button>
+          <button type="button" data-days="365">1Р</button><button type="button" data-days="0">Усе</button>
+        </div>
+        <form class="dates" id="range-form">
+          <label>з <input type="date" id="range-from" required></label>
+          <label>по <input type="date" id="range-to" required></label>
+          <button type="submit" class="ghost">Показати</button>
+        </form>
+        <div class="seg" role="group" aria-label="Масштаб">
+          <button type="button" id="zoom-out" aria-label="Віддалити">−</button>
+          <button type="button" id="zoom-in" aria-label="Наблизити">+</button>
+          <button type="button" id="zoom-reset" title="Останні 3 місяці">⟲</button>
+        </div>
+        <label class="res-pick">Свічки
+          <select id="res-pick">
+            <option value="">Авто</option><option value="900">15 хв</option><option value="3600">1 год</option>
+            <option value="14400">4 год</option><option value="86400">1 день</option><option value="604800">1 тиждень</option>
+          </select>
+        </label>
+      </div>
+      <div class="legend" aria-label="Позначення">
+        <span><b class="up">▲</b> миттєвий рух</span>
+        <span><b class="up">△</b> дрейф за дні</span>
+        <span><i class="lg dot news"></i>є новина-причина</span>
+        <span><i class="lg dot none"></i>без явної новини</span>
+        <span><i class="lg bell ok"></i>сповіщення: рух за добу</span>
+        <span><i class="lg bell drift"></i>рух лише за дні</span>
+        <span><i class="lg bell no"></i>без руху</span>
+      </div>
+      <div class="block" id="block-crypto">
+        <div class="chart-head"><h3>BTC/USDT</h3><span class="res" id="res-BTC"></span></div>
+        <canvas class="chart" id="chart-BTC" tabindex="0" aria-label="Графік BTC"></canvas>
+        <div class="chart-head"><h3>ETH/USDT</h3><span class="res" id="res-ETH"></span></div>
+        <canvas class="chart" id="chart-ETH" tabindex="0" aria-label="Графік ETH"></canvas>
+      </div>
+      <div class="block" id="block-nvda" hidden>
+        <div class="chart-head"><h3>NVDA</h3><span class="res" id="res-NVDA"></span><span class="hint-inline" id="nvda-hint"></span></div>
+        <canvas class="chart" id="chart-NVDA" tabindex="0" aria-label="Графік NVDA"></canvas>
+      </div>
+    </section>
+
+    <!-- Події -->
+    <section class="page" id="page-events" aria-labelledby="h-events" hidden>
+      <div class="page-head">
+        <h2 id="h-events">Події</h2>
+        <p class="lead">Усі рухи від порогу з грудня 2024: тип реакції, чи втримався рух, причина й чи зловив його бот.</p>
+        <details class="hint"><summary>Як шукати пропуски фільтра</summary>
+          <p>Оберіть «Новина: є причина» і «Бот: пропустив» — це значущі рухи з відомою причиною, про які бот не
+            написав би. «Миттєві» пропуски важливіші: їх фільтр має ловити.</p></details>
+      </div>
+      <div class="filters" id="filters">
+        <label>Актив <select id="f-asset"><option value="">Усі</option><option>BTC</option><option>ETH</option><option>NVDA</option></select></label>
+        <label>Напрямок <select id="f-dir"><option value="">Обидва</option><option value="up">▲ ріст</option><option value="down">▼ падіння</option></select></label>
+        <label>Реакція <select id="f-reaction"><option value="">Усі</option><option value="instant">Миттєва</option><option value="drift">Дрейф за дні</option></select></label>
+        <label>Після 7 днів <select id="f-outcome"><option value="">Будь-що</option><option value="held">Утримався</option><option value="reverted">Відкотився</option><option value="full">Повернувся до рівня</option></select></label>
+        <label>Причина <select id="f-cat"><option value="">Усі типи</option></select></label>
+        <label>Новина <select id="f-news"><option value="">Усі</option><option value="yes">Є причина</option><option value="no">Без явної новини</option></select></label>
+        <label>Бот <select id="f-bot"><option value="">Усі</option><option value="push">Зловив би</option><option value="miss">Пропустив</option></select></label>
+        <label class="range">Від <output id="f-min-out">5</output> %
+          <input type="range" id="f-min" min="3" max="30" step="1" value="3"></label>
+      </div>
+      <div class="tiles small" id="ev-tiles"></div>
+      <div class="card">
+        <div class="chart-head"><h3>Події за місяцями</h3>
+          <span class="keys"><i class="lg sq news"></i>з причиною <i class="lg sq none"></i>без явної новини</span></div>
         <canvas id="months" class="months-chart" aria-label="Кількість подій за місяцями"></canvas>
       </div>
-      <div class="table-wrap">
-        <div class="chart-head"><h2>Список подій</h2><span class="hint" id="table-hint"></span></div>
+      <div class="card table-wrap">
         <table id="events-table">
-          <thead><tr><th>Час</th><th>Актив</th><th>Рух</th><th>|z|</th><th>Причина</th><th>Новина</th><th>Бот</th></tr></thead>
+          <thead><tr><th data-sort="onset">Час ↓</th><th>Актив</th><th data-sort="size">Рух</th><th>Реакція</th>
+            <th>За 24 год</th><th>За 7 днів</th><th>Причина</th><th>Бот</th></tr></thead>
           <tbody></tbody>
         </table>
         <button type="button" class="ghost" id="more" hidden>Показати ще</button>
+      </div>
+    </section>
+
+    <!-- Реальний вплив -->
+    <section class="page" id="page-impact" aria-labelledby="h-impact" hidden>
+      <div class="page-head">
+        <h2 id="h-impact">Реальний вплив сповіщень</h2>
+        <p class="lead">Після кожного термінового бот 7 днів міряє ціну активів і порівнює з порогом.</p>
+        <details class="hint"><summary>Як читати</summary>
+          <p>✅ — ціна змінилась на поріг або більше протягом доби: новина ймовірно вплинула. 〰️ — лише за 2–7 днів:
+            у BTC такий рух буває й після більшості випадкових моментів, тож це не доказ. ➖ — без руху за 7 днів.
+            Порівнюйте частку ✅ із випадковою (нижче): лише різниця означає, що фільтр корисний.</p></details>
+      </div>
+      <div class="seg" role="group" aria-label="Період" id="impact-period">
+        <button type="button" data-days="7">Тиждень</button><button type="button" data-days="30" class="on">Місяць</button>
+        <button type="button" data-days="all">Усе</button>
+      </div>
+      <div class="tiles" id="im-tiles"></div>
+      <p class="note" id="im-baseline"></p>
+      <div class="card table-wrap"><h3>За типами подій</h3>
+        <table id="im-types"><thead><tr><th>Тип</th><th>Сповіщень</th><th>✅ за добу</th><th>〰️ за дні</th><th>➖ ні</th><th>⏳</th><th>Медіана руху</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <!-- Сповіщення -->
+    <section class="page" id="page-alerts" aria-labelledby="h-alerts" hidden>
+      <div class="page-head">
+        <h2 id="h-alerts">Сповіщення бота</h2>
+        <p class="lead">Усі надіслані термінові з тим, що ціна зробила через 1 год, 4 год, 24 год, 3 і 7 днів.</p>
+        <details class="hint"><summary>Як читати</summary>
+          <p>Клік на рядок — графік на моменті новини, клік на заголовок — джерело. Зміна у відсотках від ціни в
+            момент сповіщення; поріг активу вказано поруч.</p></details>
+      </div>
+      <div class="filters">
+        <label>Висновок <select id="al-verdict"><option value="">Усі</option><option value="affected">✅ рух за добу</option>
+          <option value="drift">〰️ лише за дні</option><option value="not">➖ без руху</option><option value="pending">⏳ міряється</option></select></label>
+      </div>
+      <ul class="alerts" id="al-list"></ul>
+    </section>
+
+    <!-- Критерії -->
+    <section class="page" id="page-criteria" aria-labelledby="h-criteria" hidden>
+      <div class="page-head">
+        <h2 id="h-criteria">Критерії</h2>
+        <p class="lead">Що вважається значущим рухом, які події бот надсилає і наскільки це краще за випадковість.</p>
+        <details class="hint"><summary>Як змінити</summary>
+          <p>Налаштування змінюються в боті (команди поруч); сторінка показує, до чого це призведе на історії.</p></details>
+      </div>
+      <div class="card" id="cr-current"></div>
+      <div class="card table-wrap"><h3>Поріг → скільки рухів (24 місяці)</h3>
+        <table id="cr-thresholds"><thead><tr><th>Актив</th><th>Поріг</th><th>Рухів</th><th>На місяць</th><th>Миттєвих</th><th>Дрейф</th><th>Утрималось</th><th>Відкотилось</th></tr></thead><tbody></tbody></table>
+        <p class="note">Поточний поріг підсвічено. Денна волатильність: <span id="cr-vol"></span>.</p>
+      </div>
+      <div class="card table-wrap"><h3>Бектест фільтра</h3>
+        <table id="cr-backtest"><thead><tr><th>Період</th><th>Сповіщень</th><th>На місяць</th><th>Рух на поріг за 4 год</th><th>за 24 год</th><th>за 7 днів</th><th>Миттєві рухи крипти зловлено</th><th>NVDA</th></tr></thead><tbody></tbody></table>
+        <p class="note">У дужках — те саме для випадкових моментів. Лише різниця з випадком означає користь.</p>
+      </div>
+      <div class="card table-wrap"><h3>Типи подій</h3>
+        <table id="cr-types"><thead><tr><th>Тип</th><th>Термінове</th><th>Сповіщень у бектесті</th><th>Рух за 24 год</th><th>Випадково</th></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="card table-wrap"><h3>Перевірка на відомих прикладах</h3>
+        <table id="cr-known"><thead><tr><th>Подія</th><th>Знайдений рух</th><th>Реакція</th><th>Причина</th></tr></thead><tbody></tbody></table>
       </div>
     </section>
   </main>
@@ -101,7 +220,7 @@
   <div class="tooltip" id="tooltip" hidden></div>
   <div class="gate" id="gate" hidden>
     <h2>Доступ лише власнику</h2>
-    <p>Відкрийте сторінку з бота: команда <b>/analytics</b> або кнопка «📈 Графік» у терміновому сповіщенні.
+    <p>Відкрийте сторінку з бота: <b>/analytics</b>, «📈 Аналітика» в меню або «📈 Графік» у терміновому сповіщенні.
       Посилання для браузера діє 30 днів.</p>
   </div>
 </body>

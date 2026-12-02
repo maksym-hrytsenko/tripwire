@@ -22,6 +22,9 @@ from .broker_commands import BrokerCommands
 from .chart_commands import ChartCommands
 from .urgent_commands import UrgentCommands
 from .analytics_commands import AnalyticsCommands
+from .report_commands import ReportCommands
+from .menu import MenuCommands
+from .digest_commands import DigestCommands
 from .news_commands import NewsCommands
 from .tax_commands import TaxCommands
 
@@ -55,7 +58,7 @@ class Reply:
         return {"inline_keyboard": [[button(label, data) for label, data in row] for row in self.keyboard]}
 
 
-class BotController(AnalyticsCommands, BrokerCommands, ChartCommands, UrgentCommands, NewsCommands, PortfolioCommands,
+class BotController(DigestCommands, MenuCommands, ReportCommands, AnalyticsCommands, BrokerCommands, ChartCommands, UrgentCommands, NewsCommands, PortfolioCommands,
                     TaxCommands):
     def __init__(
         self,
@@ -83,6 +86,7 @@ class BotController(AnalyticsCommands, BrokerCommands, ChartCommands, UrgentComm
         urgent: Any = None,
         analytics_url: str | None = None,
         analytics_link: Callable[[], str] | None = None,
+        impact: Any = None,
     ):
         self.telegram = telegram
         self.owner_id = owner_id
@@ -107,6 +111,7 @@ class BotController(AnalyticsCommands, BrokerCommands, ChartCommands, UrgentComm
         self.urgent = urgent  # urgent.filter.UrgentFilter: what can be urgent
         self.analytics_url = analytics_url  # the analytics page (HTTPS) or None
         self.analytics_link = analytics_link  # () -> a personal link token for a browser
+        self.impact = impact  # market.alert_impact.AlertImpact or None (market feedback off)
 
     # --- update dispatch ---------------------------------------------------
 
@@ -147,6 +152,15 @@ class BotController(AnalyticsCommands, BrokerCommands, ChartCommands, UrgentComm
 
     async def _handle_callback(self, query: dict) -> None:
         data = query.get("data", "")
+        if data.startswith("cmd:"):  # a menu button that runs a command: its answer comes as a new message
+            await self.telegram.answer_callback(query["id"])
+            reply = await self.handle_command("/" + data[4:])
+            if reply is not None:
+                if reply.photo is not None:
+                    await self.telegram.send_photo(self.owner_id, reply.photo, reply.text, reply_markup=reply.markup())
+                else:
+                    await self.telegram.send_message(self.owner_id, reply.text, reply_markup=reply.markup())
+            return
         if data.startswith(("tr:", "trf:")):  # a translation arrives as a new message under the list
             await self.telegram.answer_callback(query["id"], "Перекладаю…")
             reply = await self.translate_callback(data)
@@ -178,7 +192,8 @@ class BotController(AnalyticsCommands, BrokerCommands, ChartCommands, UrgentComm
             return Reply(texts.BAD_INPUT.format(error=esc(str(exc))))
 
     def cmd_start(self, args: str) -> Reply:
-        return Reply(texts.START)
+        menu = self.menu_view("main")
+        return Reply(texts.START + "\n\n" + menu.text, menu.keyboard)
 
     def cmd_help(self, args: str) -> Reply:
         """The help names the urgent types of the loaded rules, so it always matches what the filter does."""
@@ -494,6 +509,11 @@ class BotController(AnalyticsCommands, BrokerCommands, ChartCommands, UrgentComm
         if kind == "lang" and value in ("uk", "en"):
             self.prefs.update(lambda p: setattr(p, "lang", value))
             return self.settings_view()
+        if kind == "nav":
+            return self.menu_view(value)
+        if kind == "rep":
+            reply = self.cmd_report(value)
+            return Reply(reply.text, [*(reply.keyboard or []), [("⬅️ Меню", "nav:main")]])
         if kind == "learn" and self.urgent is not None:
             action, _, n = value.partition(":")
             try:

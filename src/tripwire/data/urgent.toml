@@ -192,7 +192,7 @@ exclude = ["effective fed funds", "repo", "minutes", "odds", "pricing", "traders
 label_uk = "Тиск на ФРС і її керівництво"
 scope = "market"
 base = 75
-urgent = true
+urgent = true  # kept: its 7 pushes were threats, no actual removal of the chair was in the sample (MOVES_STUDY.md)
 exclude = ["shortlist", "candidates?", "interview\\w*", "frontrunner", "odds", "polymarket", "kalshi", "betting", "favou?rite"]
 patterns = [
   "(fire[sd]?|firing|remov\\w+|oust\\w*|replac\\w+|dismiss\\w*) (\\w+ ){0,3}(powell|(fed|federal reserve) (chair|governor)|cook)",
@@ -355,7 +355,7 @@ patterns = [
 label_uk = "Експортні обмеження й політика США щодо Китаю (чипи)"
 scope = "sector"
 base = 75
-urgent = true
+urgent = false  # docs/MOVES_STUDY.md: no more moves of >= T % after it than at random moments
 patterns = [
   "(impos\\w+|announc\\w+|tighten\\w*|expand\\w*|new|ease[sd]?|eas(es|ing)|lift\\w*|scrap\\w*|revok\\w+|requir\\w+) (\\w+ ){0,4}(chip |semiconductor |ai chip )?export (controls?|curbs?|restrictions?|ban|licen[cs]es?|rules?)",
   "export (controls?|curbs?|restrictions?|ban) (\\w+ ){0,5}(chips?|gpus?|semiconductors?|nvidia|h20|h200)",

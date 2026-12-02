@@ -53,7 +53,9 @@ def test_owner_start_and_help(db, rules):
     bot, tg = controller(db, rules)
     run(bot.handle_update(message("/start")))
     run(bot.handle_update(message("/help@tripwire_bot")))
-    assert tg.sent[0][1] == texts.START
+    assert tg.sent[0][1].startswith(texts.START) and "🏠 Меню" in tg.sent[0][1]
+    buttons = [b["callback_data"] for row in tg.sent[0][2]["inline_keyboard"] for b in row if "callback_data" in b]
+    assert {"nav:urgent", "nav:news", "nav:report", "nav:settings"} <= set(buttons)
     assert "не дає фінансових порад" in tg.sent[1][1]
 
 
@@ -147,3 +149,14 @@ def test_impact_report(db, rules):
     assert "не прогноз" in text
     recent = run(bot.handle_command("/impact recent")).text
     assert "S&amp;P 500 1h: +0.90%, z +3.0 ⚡" in recent
+
+
+def test_menu_sections_and_command_buttons(db, rules):
+    bot, tg = controller(db, rules)
+    for section in ("urgent", "news", "report", "portfolio", "tax", "settings", "topics", "sources", "help"):
+        reply = bot.handle_callback_data(f"nav:{section}")
+        rows = reply.markup()["inline_keyboard"]
+        assert reply.text and any(b.get("callback_data") == "nav:main" for row in rows for b in row), section
+    run(bot.handle_update({"update_id": 2, "callback_query": {"id": "q", "from": {"id": OWNER},
+                                                              "data": "cmd:urgent types", "message": {"message_id": 5}}}))
+    assert tg.sent and tg.answered  # the command's answer comes as a new message

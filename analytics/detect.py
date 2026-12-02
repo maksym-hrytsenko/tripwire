@@ -305,3 +305,179 @@ def nvda_events(nvda: tuple[list, list], qqq: tuple[list, list] | None, since: i
         if near:
             e.moves.append(max(near, key=lambda m: m.strength))
     return [e for e in events if e.strength >= z_event]
+
+
+# --- significant moves by an absolute threshold (analysis/significant.py, docs/MOVES_STUDY.md) -------------------
+
+MAX_LEG = 7 * 86400
+INSTANT_S = 4 * 3600
+SIG_WINDOWS = {"15m": 900, "1h": 3600, "4h": 4 * 3600, "24h": 86400, "3d": 3 * 86400, "7d": 7 * 86400}
+SIG_JOIN = 4 * 3600
+DEFAULT_THRESHOLDS = {"BTC": 5.0, "ETH": 5.0, "NVDA": 7.0}
+
+
+def zigzag(closes: Sequence[float], threshold: float) -> list[int]:
+    n = len(closes)
+    if n < 2:
+        return []
+    hi = lo = 0
+    swings: list[int] = []
+    trend, ext = 0, 0
+    for i in range(1, n):
+        p = closes[i]
+        if trend == 0:
+            if p > closes[hi]:
+                hi = i
+            if p < closes[lo]:
+                lo = i
+            if hi > lo and closes[hi] / closes[lo] - 1 >= threshold:
+                swings, trend, ext = [lo], 1, hi
+            elif lo > hi and closes[lo] / closes[hi] - 1 <= -threshold:
+                swings, trend, ext = [hi], -1, lo
+            continue
+        if trend == 1:
+            if p > closes[ext]:
+                ext = i
+            elif p / closes[ext] - 1 <= -threshold:
+                swings.append(ext)
+                trend, ext = -1, i
+        else:
+            if p < closes[ext]:
+                ext = i
+            elif p / closes[ext] - 1 >= threshold:
+                swings.append(ext)
+                trend, ext = 1, i
+    if trend:
+        swings.append(ext)
+    return swings
+
+
+def strongest_stretches(times, closes, a: int, b: int, up: bool, threshold: float) -> list[tuple[int, int]]:
+    from collections import deque
+
+    best = None
+    window: deque = deque()
+    for j in range(a, b + 1):
+        while window and times[j] - times[window[0]] > MAX_LEG:
+            window.popleft()
+        while window and ((closes[window[-1]] >= closes[j]) if up else (closes[window[-1]] <= closes[j])):
+            window.pop()
+        window.append(j)
+        i = window[0]
+        change = closes[j] / closes[i] - 1
+        if (up and change >= threshold or not up and change <= -threshold) and \
+                (best is None or abs(change) > abs(best[2])):
+            best = (i, j, change)
+    if best is None:
+        return []
+    i, j, _ = best
+    return strongest_stretches(times, closes, a, i, up, threshold) + [(i, j)] + \
+        strongest_stretches(times, closes, j, b, up, threshold)
+
+
+def burst(times, closes, i: int, j: int, up: bool) -> tuple[int, int, float]:
+    best = (i, i, 0.0)
+    start = i
+    for k in range(i + 1, j + 1):
+        while times[k] - times[start] > INSTANT_S:
+            start += 1
+        if start >= k:
+            continue
+        seg = closes[start:k]
+        m = start + (seg.index(min(seg)) if up else seg.index(max(seg)))
+        change = closes[k] / closes[m] - 1
+        if (change > best[2]) if up else (change < best[2]):
+            best = (m, k, change)
+    return best
+
+
+def _value_at(times, closes, t: float) -> float | None:
+    from bisect import bisect_right
+
+    k = bisect_right(times, t) - 1
+    return closes[k] if 0 <= k < len(closes) else None
+
+
+def describe_move(asset: str, times, closes, i: int, j: int, threshold: float, trend: bool,
+                  minute: Callable[[int, bool], tuple[int, float] | None] | None = None) -> dict:
+    """The same fields as analysis/significant.py Move (see there for the meaning)."""
+    from bisect import bisect_right
+
+    up = closes[j] > closes[i]
+    onset, start_price = int(times[i]), float(closes[i])
+    if minute is not None:
+        found = minute(onset, up)
+        if found:
+            onset, start_price = found
+    bi, bj, jump = burst(times, closes, i, j, up)
+    instant = abs(jump) >= threshold
+    if instant:
+        q = bi
+        while q < bj and abs(closes[q + 1] / closes[bi] - 1) < 0.25 * abs(jump):
+            q += 1
+        bi = q
+    a = bi if instant else i
+    anchor, base = (int(times[a]), float(closes[a])) if instant else (onset, start_price)
+    if instant and minute is not None:
+        found = minute(anchor, up)
+        if found:
+            anchor, base = found
+    end_t = int(times[j])
+    pct = (float(closes[j]) / start_price - 1) * 100
+    k = a
+    while k <= j and abs(closes[k] / base - 1) < threshold:
+        k += 1
+    reach = max(0, int(times[min(k, j)]) - anchor)
+    windows = {}
+    for name, w in SIG_WINDOWS.items():
+        p = _value_at(times, closes, anchor + w)
+        if p is not None and anchor + w <= times[-1]:
+            windows[name] = round((p / base - 1) * 100, 2)
+    stop = bisect_right(times, anchor + MAX_LEG)
+    seg = closes[a:stop]
+    extreme = (max(seg) if up else min(seg)) if seg else float(closes[j])
+    ext_pct = (extreme / base - 1) * 100
+    last = windows.get("7d", windows[max(windows, key=lambda w: SIG_WINDOWS[w])] if windows else ext_pct)
+    kept = last / ext_pct if ext_pct else 0.0
+    outcome = "full" if kept <= 0 else ("reverted" if kept < 0.5 else "held")
+    return {"asset": asset, "onset": anchor, "end": end_t, "pct": round(pct, 2), "direction": "up" if up else "down",
+            "reach": reach, "reaction": "instant" if instant else "drift", "windows": windows,
+            "extreme_7d": round(ext_pct, 2), "giveback": round(max(0.0, 1 - kept), 2), "outcome": outcome,
+            "trend": trend, "leg_start": onset, "jump": round(jump * 100, 2)}
+
+
+def significant_moves(asset: str, times, closes, threshold_pct: float,
+                      minute: Callable[[int, bool], tuple[int, float] | None] | None = None) -> list[dict]:
+    t = threshold_pct / 100
+    swings = zigzag(closes, t)
+    out = []
+    for a, b in zip(swings, swings[1:]):
+        up = closes[b] > closes[a]
+        if times[b] - times[a] <= MAX_LEG:
+            out.append(describe_move(asset, times, closes, a, b, t, False, minute))
+        else:
+            out += [describe_move(asset, times, closes, i, j, t, True, minute)
+                    for i, j in strongest_stretches(times, closes, a, b, up, t)]
+    return [m for m in out if abs(m["pct"]) >= threshold_pct]
+
+
+def significant_events(found: dict[str, list[dict]]) -> list[dict]:
+    """BTC and ETH moves of one direction within 4 hours are one crypto event; NVDA moves are events of their own."""
+    out = []
+    crypto = sorted(found.get("BTC", []) + found.get("ETH", []), key=lambda m: m["onset"])
+    groups: list[list[dict]] = []
+    for m in crypto:
+        g = groups[-1] if groups else None
+        if g and m["onset"] - g[0]["onset"] <= SIG_JOIN and m["direction"] == g[0]["direction"] \
+                and m["asset"] not in {x["asset"] for x in g}:
+            g.append(m)
+        else:
+            groups.append([m])
+    for group, ms in [("crypto", g) for g in groups] + [("nvda", [m]) for m in found.get("NVDA", [])]:
+        lead = max(ms, key=lambda m: abs(m["pct"]))
+        out.append({"id": f"{group}-{datetime.fromtimestamp(lead['onset'], UTC):%Y%m%d-%H%M}", "group": group,
+                    "onset": min(m["onset"] for m in ms), "end": lead["end"], "lead": lead["asset"],
+                    "pct": lead["pct"], "direction": lead["direction"], "reaction": lead["reaction"],
+                    "reach": lead["reach"], "outcome": lead["outcome"], "trend": lead["trend"],
+                    "assets": [m["asset"] for m in ms], "moves": {m["asset"]: m for m in ms}})
+    return sorted(out, key=lambda e: e["onset"])

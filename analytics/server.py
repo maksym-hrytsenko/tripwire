@@ -8,6 +8,8 @@
     GET /analytics/api/candles            ?asset=BTC&from=&to=&px=&span=  candles for a view px wide   (owner)
     GET /analytics/api/events             every sharp move with its cause and the filter's decision    (owner)
     GET /analytics/api/event/<id>         one move with its headlines and links                        (owner)
+    GET /analytics/api/impact?days=30     what the urgent alerts really did to prices (bot database)    (owner)
+    GET /analytics/api/criteria           thresholds, the study's tables and backtest, event types       (owner)
 
 Owner = a valid Telegram Mini App launch signature of TELEGRAM_OWNER_ID ("Authorization: tma <initData>") or a
 personal link token ("Authorization: Bearer v1.…", tripwire.webapp). The page shows only public prices and
@@ -24,6 +26,7 @@ import re
 import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -112,9 +115,59 @@ class Access:
 
 
 class Api:
-    def __init__(self, store: AnalyticsStore):
+    def __init__(self, store: AnalyticsStore, bot_db: Path | None = None):
         self.store = store
+        self.bot_db = bot_db
         self._spans: tuple[float, dict] = (0.0, {})
+
+    def _bot_query(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+        """The bot's database, read-only: alert impact rows and preferences (never the private store)."""
+        if self.bot_db is None or not Path(self.bot_db).is_file():
+            return []
+        conn = sqlite3.connect(f"file:{self.bot_db}?mode=ro", uri=True, timeout=5)
+        conn.row_factory = sqlite3.Row
+        try:
+            return conn.execute(sql, params).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            conn.close()
+
+    def impact(self, query: dict[str, list[str]]) -> tuple[int, dict]:
+        from tripwire.market.alert_impact import normalize_row, summarize
+
+        raw = (query.get("days") or ["30"])[0]
+        sql = ("SELECT item_id, title, url, event_type, label, asset, threshold, sent_at, base, changes, max_up, "
+               "max_down, reach_s, reaction, outcome, verdict FROM alert_impact")
+        params: tuple = ()
+        if raw != "all":
+            try:
+                days = max(1, min(3650, int(raw)))
+            except ValueError:
+                return 400, {"error": "days: a number or all"}
+            since = datetime.fromtimestamp(time.time() - days * 86400, timezone.utc).isoformat()
+            sql, params = sql + " WHERE sent_at >= ?", (since,)
+        rows = [normalize_row(dict(r)) for r in self._bot_query(sql + " ORDER BY sent_at DESC", params)]
+        return 200, {"summary": summarize(rows), "rows": rows}
+
+    def criteria(self) -> dict:
+        from tripwire.urgent.filter import UrgentFilter
+
+        prefs = {}
+        row = self._bot_query("SELECT value FROM kv WHERE key = 'preferences'")
+        if row:
+            data = json.loads(row[0][0])
+            prefs = {k: data.get(k) for k in ("impact_thresholds", "urgent_event_threshold", "urgent_assets",
+                                              "impact_weekly", "urgent_ai_verify")}
+        flt = UrgentFilter.load()
+        return {
+            "prefs": prefs, "thresholds": self.store.get_meta("thresholds", {}),
+            "threshold_table": self.store.get_meta("threshold_table", []),
+            "backtest": self.store.get_meta("backtest", {}), "tables": self.store.get_meta("study_tables", {}),
+            "known": self.store.get_meta("known", []),
+            "types": [{"id": t.id, "label": t.label_uk, "urgent": t.urgent, "base": t.base, "scope": t.scope}
+                      for t in flt.types.values()],
+        }
 
     def spans(self) -> dict[str, dict[int, tuple[int, int]]]:
         checked, value = self._spans
@@ -159,6 +212,9 @@ class Api:
         spans = self.spans().get(asset, {})
         middle = (start + end) // 2
         res = pick_resolution(visible, px, spans, middle - visible // 2, middle + visible // 2)
+        forced = (query.get("res") or [""])[0]
+        if forced.isdigit() and int(forced) in spans and visible / int(forced) <= 3000:
+            res = int(forced)  # the reader chose the candles; too many for the range falls back to automatic
         if res is None:
             return 200, {"res": None, "candles": []}
         rows = self.store.candles(asset, res, start - res, end + res, limit=6000)
@@ -169,9 +225,11 @@ class Api:
         for e in self.store.events():
             bot = e["bot"] or {}
             out.append({
-                "id": e["id"], "grp": e["grp"], "onset": e["onset"], "peak": e["peak"], "dir": e["direction"],
-                "z": e["strength"], "pct": e["pct"], "lead": e["lead"], "assets": e["assets"],
-                "moves": {a: {"onset": m["onset"], "z": m["z"], "pct": m["pct"]} for a, m in e["moves"].items()},
+                "id": e["id"], "grp": e["grp"], "onset": e["onset"], "end": e["peak"], "dir": e["direction"],
+                "size": abs(e["pct"]), "pct": e["pct"], "lead": e["lead"], "assets": e["assets"],
+                "reaction": e.get("reaction"), "outcome": e.get("outcome"), "reach": e.get("reach"),
+                "moves": {a: {"onset": m["onset"], "pct": m["pct"], "reaction": m.get("reaction"),
+                              "windows": m.get("windows", {})} for a, m in e["moves"].items()},
                 "conf": e["confidence"], "cat": e["category"], "news": e["news_count"],
                 "push": bool(bot.get("push")), "loo": bot.get("push_without_own_exemplar"),
                 "sent": bool(bot.get("sent")) if "sent" in bot else None, "origin": e["origin"],
@@ -261,6 +319,10 @@ def make_handler(api: Api, access: Access):
                 return self._json(200, api.events())
             if route.startswith("event/"):
                 return self._json(*api.event(route[6:]))
+            if route == "impact":
+                return self._json(*api.impact(query))
+            if route == "criteria":
+                return self._json(200, api.criteria())
             return self._json(404, {"error": "not found"})
 
     return Handler
@@ -278,7 +340,7 @@ def main() -> None:
     access = Access(token, owner, data_dir / "tripwire.db")
     host = os.environ.get("ANALYTICS_HOST", "127.0.0.1")
     port = int(os.environ.get("ANALYTICS_PORT", "8090"))
-    server = ThreadingHTTPServer((host, port), make_handler(Api(store), access))
+    server = ThreadingHTTPServer((host, port), make_handler(Api(store, data_dir / "tripwire.db"), access))
     server.daemon_threads = True
     log.info("analytics server on %s:%d", host, port)
     try:

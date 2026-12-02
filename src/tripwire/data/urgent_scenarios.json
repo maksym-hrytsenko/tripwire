@@ -18,7 +18,7 @@
   {"minutes": 2000, "source": "financialjuice", "title": "Nvidia CEO Jensen Huang resigns, CFO Colette Kress named interim CEO", "expect": "push"},
   {"minutes": 2004, "source": "cnbc_top", "title": "Jensen Huang steps down as Nvidia CEO, Kress named interim CEO", "expect": "merge"},
   {"minutes": 2100, "source": "financialjuice", "title": "Nvidia earnings preview: what to expect next week", "expect": "archive"},
-  {"minutes": 2200, "source": "financialjuice", "title": "US imposes new export controls on AI chips to China", "expect": "push"},
+  {"minutes": 2200, "source": "financialjuice", "title": "US imposes new export controls on AI chips to China", "expect": "archive"},
   {"minutes": 2300, "source": "financialjuice", "title": "BREAKING: Russia declares war on a NATO member after a missile attack", "expect": "push"},
   {"minutes": 2310, "source": "financialjuice", "title": "Kyiv under assault from Russian ballistic missiles: mayor", "expect": "archive"},
   {"minutes": 2400, "source": "financialjuice", "title": "US CPI YOY ACTUAL 3.1% (FORECAST 3.0%, PREVIOUS 2.9%) $MACRO", "expect": "archive"},

@@ -74,7 +74,7 @@
 
   function timeTicks(from, to, width) {
     const span = to - from;
-    const step = TIME_STEPS.find((s) => (s / span) * width >= 90) || 365 * DAY;
+    const step = TIME_STEPS.find((s) => (s / span) * width >= 70) || 365 * DAY;
     const ticks = [];
     if (step >= 28 * DAY) {
       const months = Math.round(step / (30 * DAY));
@@ -114,6 +114,10 @@
       this.res = null;
       this.loaded = null;
       this.markers = [];
+      this.alerts = [];
+      this.forcedRes = null;
+      this.onAlert = opts.onAlert || (() => {});
+      this.onRes = opts.onRes || (() => {});
       this.hits = [];
       this.selected = null;
       this.pointer = null;
@@ -145,6 +149,8 @@
     y(p) { return this.pad.t + (1 - (p - this.lo) / (this.hi - this.lo || 1)) * this.plotH * 0.84; }
 
     setMarkers(markers) { this.markers = markers.slice().sort((a, b) => a.t - b.t); this.draw(); }
+    setAlerts(alerts) { this.alerts = alerts.slice().sort((a, b) => a.t - b.t); this.draw(); }
+    setResolution(res) { this.forcedRes = res || null; this.loaded = null; this.scheduleLoad(); }
     select(id) { this.selected = id; this.draw(); }
 
     scheduleLoad() {
@@ -154,7 +160,8 @@
 
     async fetch() {
       const span = this.scale.to - this.scale.from;
-      const res = pickResolution(span, Math.round(this.plotW), this.spans, this.scale.from, this.scale.to);
+      let res = pickResolution(span, Math.round(this.plotW), this.spans, this.scale.from, this.scale.to);
+      if (this.forcedRes && this.spans[this.forcedRes] && span / this.forcedRes <= 3000) res = this.forcedRes;
       if (res === null) return;
       const l = this.loaded;
       if (l && l.res === res && l.from <= this.scale.from - span * 0.1 && l.to >= this.scale.to + span * 0.1) return;
@@ -162,11 +169,12 @@
       const from = Math.floor(this.scale.from - span * 0.6);
       const to = Math.ceil(this.scale.to + span * 0.6);
       try {
-        const data = await this.load(this.asset, from, to, Math.round(this.plotW), Math.round(span));
+        const data = await this.load(this.asset, from, to, Math.round(this.plotW), Math.round(span), this.forcedRes);
         if (seq !== this.seq) return;
         this.candles = data.candles || [];
         this.res = data.res;
         this.loaded = { res: data.res, from, to };
+        this.onRes(data.res, !!this.forcedRes);
         this.draw();
       } catch (err) {
         if (seq === this.seq) { this.error = String(err.message || err); this.draw(); }
@@ -295,28 +303,31 @@
       const buckets = [];
       for (const it of items) {
         const b = buckets[buckets.length - 1];
-        if (b && it.x - b.x0 < 14) { b.items.push(it); if (it.m.z > b.rep.m.z) b.rep = it; }
+        if (b && it.x - b.x0 < 14) { b.items.push(it); if (it.m.size > b.rep.m.size) b.rep = it; }
         else buckets.push({ x0: it.x, items: [it], rep: it });
       }
       this.hits = [];
+      this.drawAlerts(C);
       buckets.forEach((b, i) => {
         const m = b.rep.m;
         const x = b.rep.x;
         const c = this.candleAt(m.t);
         if (!c) return;
         const up = m.dir === 'up';
-        const s = 5 + Math.min(6, Math.max(0, (m.z - 6) * 0.45));
+        const s = 5 + Math.min(7, Math.max(0, (m.size - 5) * 0.4));
         const anchor = up ? this.y(c[3]) + 5 : this.y(c[2]) - 5;
         const sign = up ? 1 : -1;
         const tipY = anchor;
         const baseY = anchor + sign * 2 * s;
         // the move: a triangle pointing in its direction, size by |z|
-        ctx.fillStyle = up ? C.up : C.down;
-        ctx.strokeStyle = C.surface;
-        ctx.lineWidth = 2;
+        // the move: a triangle in its direction, size by its %; filled = an instant jump, outline = a drift over days
         ctx.beginPath();
         ctx.moveTo(x, tipY); ctx.lineTo(x - s, baseY); ctx.lineTo(x + s, baseY); ctx.closePath();
-        ctx.stroke(); ctx.fill();
+        if (m.reaction === 'instant') {
+          ctx.fillStyle = up ? C.up : C.down; ctx.strokeStyle = C.surface; ctx.lineWidth = 2; ctx.stroke(); ctx.fill();
+        } else {
+          ctx.fillStyle = C.surface; ctx.fill(); ctx.strokeStyle = up ? C.up : C.down; ctx.lineWidth = 2; ctx.stroke();
+        }
         // the news: filled dot when a cause was found, hollow ring for "no clear news"
         const by = baseY + sign * 7;
         ctx.beginPath(); ctx.arc(x, by, 4.5, 0, Math.PI * 2);
@@ -345,6 +356,26 @@
         else if (roomy) ctx.fillText((m.pct > 0 ? '+' : '') + m.pct.toFixed(1) + '%', x + s + 3, (tipY + baseY) / 2);
         this.hits.push({ x, y: (tipY + by) / 2, r: s + 10, bucket: b });
       });
+    }
+
+    drawAlerts(C) {
+      // the bot's urgent alerts: a bell in a lane at the top, coloured by what the price did afterwards
+      const ctx = this.ctx;
+      const colour = { affected: C.up, drift: C.warn, not: C.muted, pending: C.text2, no_data: C.muted };
+      const y = this.pad.t + 7;
+      for (const a of this.alerts) {
+        if (a.t < this.scale.from || a.t > this.scale.to) continue;
+        const x = this.x(a.t);
+        ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+        ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, y + 6); ctx.lineTo(Math.round(x) + 0.5, this.pad.t + this.plotH * 0.84);
+        ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = colour[a.verdict] || C.text2;
+        ctx.beginPath(); // a small bell
+        ctx.moveTo(x - 5, y + 4); ctx.quadraticCurveTo(x - 5, y - 5, x, y - 5); ctx.quadraticCurveTo(x + 5, y - 5, x + 5, y + 4);
+        ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.arc(x, y + 6, 1.6, 0, Math.PI * 2); ctx.fill();
+        this.hits.push({ x, y, r: 10, alert: a });
+      }
     }
 
     drawCrosshair(C) {
@@ -440,6 +471,10 @@
       this.scale.hover(this.tAt(p.x));
       const hit = this.hitAt(p.x, p.y);
       this.canvas.style.cursor = hit ? 'pointer' : 'crosshair';
+      if (hit && hit.alert) {
+        this.tooltip.showAlert(hit.alert, this.canvas, p);
+        return;
+      }
       if (hit) {
         const items = hit.bucket.items.map((it) => it.m);
         this.tooltip.showMarkers(items, this.canvas, p);
@@ -453,6 +488,7 @@
     click(p) {
       const hit = this.hitAt(p.x, p.y);
       if (!hit) return;
+      if (hit.alert) { this.onAlert(hit.alert); return; }
       const items = hit.bucket.items.map((it) => it.m);
       if (items.length > 1) {
         const ts = items.map((m) => m.t);

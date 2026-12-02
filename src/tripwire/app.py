@@ -10,7 +10,7 @@ import os
 import random
 import signal
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -32,6 +32,7 @@ from .urgent.filter import UrgentFilter
 from .delivery.notifier import Notifier
 from .delivery.telegram import TelegramClient, TelegramError
 from .market.assets import AssetCatalog
+from .market.alert_impact import AlertImpact
 from .market.feedback import MarketFeedback
 from .market.prices import (
     BinanceProvider,
@@ -152,6 +153,10 @@ class App:
         if settings.ai_available:
             self.translator = Translator.create(settings.anthropic_api_key or "", self.db, model=settings.llm_model,
                                                 daily_budget_usd=settings.ai_daily_budget_usd, http=self.http)
+        self.impact = None
+        if self.market is not None:
+            self.impact = AlertImpact(self.db, self.price_router, lambda: self.prefs.current.impact_thresholds)
+            self.notifier.on_urgent = self._track_impact
         self.bot = BotController(
             telegram=self.telegram,
             owner_id=settings.owner_id,
@@ -175,6 +180,7 @@ class App:
             translator=self.translator,
             urgent=self.urgent,
             analytics_url=settings.analytics_url,
+            impact=self.impact,
             analytics_link=lambda: sign_link(settings.telegram_bot_token, settings.owner_id),
         )
         self.health = HealthServer(settings.health_host, settings.health_port, self.health_status, self.metrics.render)
@@ -210,6 +216,7 @@ class App:
             )
             router = ProviderRouter({"yahoo": YahooChartProvider(self.market_http), "binance": BinanceProvider(self.http)})
         windows = list(self.settings.reaction_windows)
+        self.price_router = router
         tracker = ReactionTracker(self.db, router, windows)
         stats = ImpactStats(
             self.db, windows=windows, z_threshold=self.settings.impact_z,
@@ -307,6 +314,8 @@ class App:
             try:
                 await self.notifier.flush_deferred()
                 if not self.settings.simulation:
+                    await self.impact_weekly()
+                    await self.send_digests()
                     reminder = review.check(self.db, self.settings.data_dir / "analytics.db")
                     if reminder:
                         await self.notifier.send_text(reminder, silent=True)
@@ -328,9 +337,72 @@ class App:
                     self.market.stats.invalidate()
                     self.metrics.inc("reactions_measured", done)
                 self.metrics.set("reactions_pending", self.market.tracker.pending_count())
+                if self.impact is not None:
+                    measured = await self.impact.process_due()
+                    if measured:
+                        self.metrics.inc("alert_impact_measured", measured)
             except Exception:
                 log.exception("market loop failed")
             await self._sleep(60)
+
+    def _track_impact(self, alert, sent_at: datetime | None = None) -> None:
+        """After an urgent market alert: measure what the price really did (market/alert_impact.py)."""
+        if self.impact is None or alert.channel != "market" or not alert.assets:
+            return
+        self.impact.schedule(item_id=alert.item.id, title=alert.headline or alert.item.title, url=alert.item.url,
+                             event_type=alert.event_type, label=alert.label, sent_at=sent_at or datetime.now(timezone.utc),
+                             assets=self.urgent.watched(alert.assets))
+
+    def backfill_impact(self) -> int:
+        """Urgent alerts sent before this version (the bot keeps news 14 days): measure them as well."""
+        if self.impact is None:
+            return 0
+        added = 0
+        rows = self.db.query("SELECT id, title, url, event_type, notified_at FROM items WHERE severity = 'urgent' "
+                             "AND notified_at IS NOT NULL AND event_type LIKE 'urgent:%'")
+        prefs = self.prefs.current
+        for row in rows:
+            signal = self.urgent.evaluate(row["title"], row["title"], prefs.urgent_assets)
+            assets = self.urgent.watched(signal.assets if signal else prefs.urgent_assets)
+            label = signal.type.label_uk if signal else ""
+            added += self.impact.schedule(item_id=row["id"], title=row["title"], url=row["url"] or "",
+                                          event_type=row["event_type"], label=label,
+                                          sent_at=datetime.fromisoformat(row["notified_at"]), assets=assets)
+        return added
+
+    async def impact_weekly(self) -> None:
+        """Once a week (/report weekly): what the urgent alerts of the last 7 days really did to prices."""
+        from .bot.report_commands import report_text
+
+        if self.impact is None:
+            return
+        prefs = self.prefs.current
+        now = datetime.now(ZoneInfo(self.settings.timezone))
+        week = f"{now.isocalendar().year}-W{now.isocalendar().week}"
+        if not prefs.impact_weekly or now.weekday() != prefs.impact_weekly_day \
+                or now.strftime("%H:%M") < prefs.impact_weekly_time or self.db.get_json("impact:weekly") == week:
+            return
+        self.db.set_json("impact:weekly", week)
+        since = datetime.now(timezone.utc) - timedelta(days=7)
+        text = report_text(self.impact.summary(since), self.impact.rows(since), "за тиждень",
+                           prefs.impact_thresholds, tz=self.settings.timezone, limit=5)
+        await self.notifier.send_text(text, silent=True)
+
+    async def send_digests(self) -> None:
+        """Scheduled news digests (/digest): the /news page of the digest's filter, silently."""
+        from .bot import digest_commands
+
+        prefs = self.prefs.current
+        if prefs.paused or not prefs.digests:
+            return
+        now = datetime.now(ZoneInfo(self.settings.timezone))
+        for i, d in enumerate(prefs.digests):
+            if not digest_commands.due(d, now):
+                continue
+            self.prefs.update(lambda p, i=i: p.digests[i].__setitem__("last", now.date().isoformat()))
+            reply = self.bot.news_page(digest_commands.digest_filter(d))
+            await self.telegram.send_message(self.settings.owner_id, "🗞 " + reply.text, silent=True,
+                                             reply_markup=reply.markup())
 
     async def portfolio_loop(self) -> None:
         """Every 6 hours: SEC CIKs for new holdings, ETF constituents older than a week."""
@@ -499,6 +571,10 @@ class App:
                 "simulation": self.settings.simulation,
             },
         )
+        if not self.settings.simulation:
+            backfilled = self.backfill_impact()
+            if backfilled:
+                log.info("urgent alerts queued for impact measurement", extra={"count": backfilled})
         await self.health.start()
         tasks = [asyncio.create_task(self.poll_source(s), name=f"poll:{s.info.id}") for s in self.sources]
         tasks.append(asyncio.create_task(self.updates_loop(), name="updates"))

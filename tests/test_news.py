@@ -192,3 +192,26 @@ def test_news_list_shows_one_row_per_event_and_dedup_reads_the_text(db):
     first = dedup.check(item("Central bank lifts rates by half a point as inflation persists", "a"))
     second = dedup.check(item("Central bank delivers 50bp rate hike, rates now at 4.25%", "b"))
     assert first.kind == DedupKind.NEW and second.kind == DedupKind.SAME_EVENT
+
+
+def test_scheduled_digests(db, rules):
+    from datetime import datetime
+
+    from conftest import run
+    from test_bot import controller
+    from tripwire.bot import digest_commands
+    from tripwire.news.archive import NewsArchive
+
+    bot, _ = controller(db, rules)
+    bot.news = NewsArchive(db)
+    reply = run(bot.handle_command("/digest add 8:05 weekdays portfolio"))
+    assert "08:05 у будні: важливе й термінове, лише портфель" in reply.text
+    d = bot.prefs.current.digests[0]
+    assert digest_commands.due(d, datetime(2026, 12, 2, 8, 10)) and not digest_commands.due(d, datetime(2026, 12, 2, 8, 0))
+    assert not digest_commands.due(d, datetime(2026, 12, 5, 9, 0))  # Saturday
+    assert not digest_commands.due({**d, "last": "2026-12-02"}, datetime(2026, 12, 2, 9, 0))  # once a day
+    assert digest_commands.digest_filter(d).portfolio and "Новини" in run(bot.handle_command("/digest now 1")).text
+    listing = run(bot.handle_command("/digest"))
+    assert "1. 08:05" in listing.text and listing.markup()
+    run(bot.handle_command("/digest remove 1"))
+    assert bot.prefs.current.digests == []

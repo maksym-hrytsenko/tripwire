@@ -96,6 +96,10 @@ class AnalyticsStore:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.executescript(SCHEMA)
+            columns = {r[1] for r in self._conn.execute("PRAGMA table_info(events)").fetchall()}
+            for name, kind in (("reaction", "TEXT"), ("outcome", "TEXT"), ("reach", "INTEGER")):
+                if name not in columns:  # databases of the |z| version get the new columns empty
+                    self._conn.execute(f"ALTER TABLE events ADD COLUMN {name} {kind}")
             if readonly:  # the page server never writes
                 self._conn.execute("PRAGMA query_only=1")
 
@@ -149,12 +153,14 @@ class AnalyticsStore:
         now = int(time.time())
         self._write(
             "INSERT OR REPLACE INTO events (id, grp, onset, peak, direction, strength, pct, lead, assets, moves, "
-            "market_z, confidence, category, cause, bot, origin, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            ((e["id"], e["group"], e["onset"], e["peak"], e["direction"], e["strength"], e["pct"], e["lead"],
+            "market_z, confidence, category, cause, bot, origin, updated_at, reaction, outcome, reach) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ((e["id"], e["group"], e["onset"], e.get("peak", e.get("end", e["onset"])), e["direction"],
+              e.get("strength", abs(e["pct"])), e["pct"], e["lead"],
               json.dumps(e["assets"]), json.dumps(e["moves"], ensure_ascii=False), e.get("market_z"),
               e["confidence"], e.get("category"), json.dumps(e.get("cause"), ensure_ascii=False),
-              json.dumps(e.get("bot") or {}, ensure_ascii=False), e["origin"], now) for e in events))
+              json.dumps(e.get("bot") or {}, ensure_ascii=False), e["origin"], now, e.get("reaction"),
+              e.get("outcome"), e.get("reach")) for e in events))
         ids = [e["id"] for e in events]
         with self._lock:
             self._conn.executemany("DELETE FROM news WHERE event_id = ?", ((i,) for i in ids))
@@ -162,6 +168,12 @@ class AnalyticsStore:
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     ((eid, rank, n["t"], n["source"], n["title"], n.get("url"), n.get("category"), n.get("score"))
                      for eid, items in news.items() for rank, n in enumerate(items)))
+
+    def clear_events(self) -> None:
+        """Before a rebuild with another definition of a move: all events and their news go."""
+        with self._lock:
+            self._conn.execute("DELETE FROM news")
+            self._conn.execute("DELETE FROM events")
 
     def delete_events(self, *, origin: str, since: int, group: str) -> int:
         ids = [r[0] for r in self._q("SELECT id FROM events WHERE origin = ? AND grp = ? AND onset >= ?",
@@ -176,7 +188,7 @@ class AnalyticsStore:
         return int(row[0]) if row[0] is not None else None
 
     _COLUMNS = ("id", "grp", "onset", "peak", "direction", "strength", "pct", "lead", "assets", "moves", "market_z",
-                "confidence", "category", "cause", "bot", "origin", "updated_at")
+                "confidence", "category", "cause", "bot", "origin", "updated_at", "reaction", "outcome", "reach")
 
     def _event(self, row: tuple) -> dict[str, Any]:
         e = dict(zip(self._COLUMNS, row))
