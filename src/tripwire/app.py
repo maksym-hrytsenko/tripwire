@@ -404,6 +404,18 @@ class App:
             await self.telegram.send_message(self.settings.owner_id, "🗞 " + reply.text, silent=True,
                                              reply_markup=reply.markup())
 
+    async def setup_menu(self) -> None:
+        """The menu button opens the analytics page (not a list of commands); the bottom menu is sent once."""
+        with contextlib.suppress(TelegramError):
+            if self.settings.analytics_url:
+                await self.telegram.set_chat_menu_button(self.settings.owner_id, {
+                    "type": "web_app", "text": "Аналітика", "web_app": {"url": self.settings.analytics_url}})
+            if self.db.get_json("ui:bottom_menu") != 1:
+                reply = self.bot.cmd_menu("")
+                await self.telegram.send_message(self.settings.owner_id, bot_texts.MENU_INTRODUCED + "\n\n" + reply.text,
+                                                 silent=True, reply_markup=reply.markup())
+                self.db.set_json("ui:bottom_menu", 1)
+
     async def portfolio_loop(self) -> None:
         """Every 6 hours: SEC CIKs for new holdings, ETF constituents older than a week."""
         assert self.portfolio is not None
@@ -562,6 +574,8 @@ class App:
         self.metrics.touch("last_telegram_ok")
         with contextlib.suppress(TelegramError):
             await self.telegram.set_my_commands(COMMANDS)
+        if not self.settings.simulation:
+            await self.setup_menu()
         log.info(
             "tripwire started",
             extra={

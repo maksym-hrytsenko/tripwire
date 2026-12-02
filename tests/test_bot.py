@@ -54,8 +54,10 @@ def test_owner_start_and_help(db, rules):
     run(bot.handle_update(message("/start")))
     run(bot.handle_update(message("/help@tripwire_bot")))
     assert tg.sent[0][1].startswith(texts.START) and "🏠 Меню" in tg.sent[0][1]
-    buttons = [b["callback_data"] for row in tg.sent[0][2]["inline_keyboard"] for b in row if "callback_data" in b]
-    assert {"nav:urgent", "nav:news", "nav:report", "nav:settings"} <= set(buttons)
+    bottom = tg.sent[0][2]
+    labels = [b["text"] for row in bottom["keyboard"] for b in row]
+    assert bottom["is_persistent"] and bottom["resize_keyboard"] and "inline_keyboard" not in bottom
+    assert {"⚡ Термінові", "📰 Новини", "📊 Реальний вплив", "⚙️ Налаштування"} <= set(labels)
     assert "не дає фінансових порад" in tg.sent[1][1]
 
 
@@ -155,8 +157,21 @@ def test_menu_sections_and_command_buttons(db, rules):
     bot, tg = controller(db, rules)
     for section in ("urgent", "news", "report", "portfolio", "tax", "settings", "topics", "sources", "help"):
         reply = bot.handle_callback_data(f"nav:{section}")
-        rows = reply.markup()["inline_keyboard"]
-        assert reply.text and any(b.get("callback_data") == "nav:main" for row in rows for b in row), section
+        assert reply.text, section
+        if section != "report":  # without market feedback the report section is a short note
+            assert reply.markup()["inline_keyboard"], section
     run(bot.handle_update({"update_id": 2, "callback_query": {"id": "q", "from": {"id": OWNER},
                                                               "data": "cmd:urgent types", "message": {"message_id": 5}}}))
     assert tg.sent and tg.answered  # the command's answer comes as a new message
+
+
+def test_bottom_menu_buttons_open_sections(db, rules):
+    bot, tg = controller(db, rules)
+    run(bot.handle_update(message("📰 Новини")))
+    assert "Новини" in tg.sent[-1][1] and "inline_keyboard" in tg.sent[-1][2]
+    run(bot.handle_update(message("⚙️ Налаштування")))
+    assert "Налаштування" in tg.sent[-1][1]
+    run(bot.handle_update(message("якийсь текст")))
+    assert "keyboard" in tg.sent[-1][2]  # an unknown text brings the bottom menu back
+    reply = run(bot.handle_command("/menu"))
+    assert reply.markup()["keyboard"] and "🏠 Меню" in reply.text

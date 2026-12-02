@@ -135,6 +135,9 @@ class TelegramClient:
     async def get_me(self) -> dict:
         return await self.call("getMe")
 
+    async def set_chat_menu_button(self, chat_id: int, menu_button: dict) -> Any:
+        return await self.call("setChatMenuButton", {"chat_id": chat_id, "menu_button": menu_button})
+
     async def set_my_commands(self, commands: list[tuple[str, str]]) -> Any:
         return await self.call(
             "setMyCommands", {"commands": [{"command": c, "description": d} for c, d in commands]}

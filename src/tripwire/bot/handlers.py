@@ -43,8 +43,12 @@ class Reply:
     text: str
     keyboard: list[list[tuple[str, str]]] | None = None  # rows of (label, callback data, "url:…" or "webapp:…")
     photo: bytes | None = None  # PNG; the text becomes its caption
+    bottom: list[list[str]] | None = None  # a reply keyboard in place of the phone's keyboard (the bottom menu)
 
     def markup(self) -> dict | None:
+        if not self.keyboard and self.bottom:
+            return {"keyboard": [[{"text": label} for label in row] for row in self.bottom], "resize_keyboard": True,
+                    "is_persistent": True, "input_field_placeholder": "Оберіть розділ у меню нижче"}
         if not self.keyboard:
             return None
 
@@ -176,7 +180,10 @@ class BotController(DigestCommands, MenuCommands, ReportCommands, AnalyticsComma
 
     async def handle_command(self, text: str) -> Reply | None:
         if not text.startswith("/"):
-            return Reply(texts.UNKNOWN)
+            section = self.button_section(text)  # a tap on the bottom menu arrives as its label
+            if section is not None:
+                return self.menu_view(section)
+            return Reply(texts.UNKNOWN, bottom=self.bottom_menu())
         command, _, args = text.partition(" ")
         command = command[1:].split("@")[0].lower()
         args = args.strip()
@@ -192,8 +199,7 @@ class BotController(DigestCommands, MenuCommands, ReportCommands, AnalyticsComma
             return Reply(texts.BAD_INPUT.format(error=esc(str(exc))))
 
     def cmd_start(self, args: str) -> Reply:
-        menu = self.menu_view("main")
-        return Reply(texts.START + "\n\n" + menu.text, menu.keyboard)
+        return Reply(texts.START + "\n\n" + self.menu_text(), bottom=self.bottom_menu())
 
     def cmd_help(self, args: str) -> Reply:
         """The help names the urgent types of the loaded rules, so it always matches what the filter does."""
