@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -33,7 +34,8 @@ def report_text(summary: dict, rows: list[dict], period: str, thresholds: dict[s
         share = f" ({summary['affected'] * 100 // done} % з виміряних)" if done else ""
         lines.append(f"Сповіщень: {n} · ✅ рух від порогу за добу: {summary['affected']}{share} · "
                      f"〰️ лише за дні: {summary['drift']} · ➖ без руху: {summary['not']} · ⏳ міряється: "
-                     f"{summary['pending']}")
+                     f"{summary['pending']}"
+                     + (f" · немає цін: {summary['no_data']}" if summary.get("no_data") else ""))
     lines.append("Пороги: " + ", ".join(f"{a} {v:g} %" for a, v in thresholds.items())
                  + " (/report threshold BTC 5)")
     if summary["by_type"]:
@@ -79,8 +81,10 @@ class ReportCommands:
         parts = args.lower().split()
         if parts and parts[0] in ("threshold", "поріг"):
             if len(parts) != 3:
-                raise ValueError("Формат: /report threshold BTC 5 (відсотки руху за 7 днів)")
+                raise ValueError("Формат: /report threshold BTC 5 (відсотки руху від ціни на момент новини)")
             asset = parts[1].upper()
+            if not re.fullmatch(r"[A-Z0-9.]{1,10}", asset):
+                raise ValueError("актив — тикер латиницею, напр. BTC, ETH, NVDA")
             try:
                 value = float(parts[2].replace(",", "."))
             except ValueError:

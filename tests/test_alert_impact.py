@@ -82,3 +82,16 @@ def test_schedule_measure_report_and_command(db, rules):
     assert bot.prefs.current.impact_thresholds["NVDA"] == 8.0
     run(bot.handle_command("/report weekly off"))
     assert bot.prefs.current.impact_weekly is False
+
+
+def test_alert_without_prices_is_not_counted_as_no_move():
+    from tripwire.market.alert_impact import summarize
+
+    rows = [{"item_id": "a", "verdict": "no_data", "label": "Злам біржі", "event_type": "urgent:exchange_hack",
+             "max_up": None, "max_down": None},
+            {"item_id": "b", "verdict": "not", "label": "Злам біржі", "event_type": "urgent:exchange_hack",
+             "max_up": 1.0, "max_down": -2.0},
+            {"item_id": "b", "verdict": "no_data", "label": "Злам біржі", "event_type": "urgent:exchange_hack",
+             "max_up": None, "max_down": None}]
+    s = summarize(rows)
+    assert s["no_data"] == 1 and s["not"] == 1 and s["by_type"]["Злам біржі"]["no_data"] == 1

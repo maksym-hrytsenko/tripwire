@@ -169,7 +169,7 @@
     }
     for (const a of items.values()) {
       const vs = new Set(a.rows.map((r) => r.verdict));
-      a.verdict = ['affected', 'drift', 'pending'].find((v) => vs.has(v)) || 'not';
+      a.verdict = ['affected', 'drift', 'pending', 'not'].find((v) => vs.has(v)) || 'no_data';
       a.summary = a.rows.map((r) => r.asset + ' ' + (r.changes['24h'] !== undefined ? pct(r.changes['24h']) + ' за добу' : '…')).join(' · ');
     }
     return [...items.values()].sort((x, y) => y.t - x.t);

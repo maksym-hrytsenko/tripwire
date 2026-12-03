@@ -206,14 +206,16 @@ def summarize(rows: list[dict]) -> dict:
     alerts: dict[str, list[dict]] = {}
     for r in rows:
         alerts.setdefault(r["item_id"], []).append(r)
-    verdict = {"affected": 0, "drift": 0, "not": 0, "pending": 0}
+    verdict = {"affected": 0, "drift": 0, "not": 0, "pending": 0, "no_data": 0}
     by_type: dict[str, dict] = {}
     for item_rows in alerts.values():
         found = {r["verdict"] for r in item_rows}
-        v = next((x for x in ("affected", "drift", "pending") if x in found), "not")
+        # an alert without prices for any asset is not "no move": it is counted apart
+        v = next((x for x in ("affected", "drift", "pending", "not") if x in found), "no_data")
         verdict[v] += 1
         label = item_rows[0]["label"] or item_rows[0]["event_type"]
-        t = by_type.setdefault(label, {"alerts": 0, "affected": 0, "drift": 0, "not": 0, "pending": 0, "moves": []})
+        t = by_type.setdefault(label, {"alerts": 0, "affected": 0, "drift": 0, "not": 0, "pending": 0, "no_data": 0,
+                                       "moves": []})
         t["alerts"] += 1
         t[v] += 1
         t["moves"].append(max((max(abs(r["max_up"] or 0), abs(r["max_down"] or 0)) for r in item_rows), default=0))
