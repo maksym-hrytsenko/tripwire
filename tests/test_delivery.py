@@ -109,3 +109,17 @@ def test_severity_mapping(prefs):
     assert prefs.severity_for(80) is Severity.URGENT
     assert prefs.severity_for(55) is Severity.IMPORTANT
     assert prefs.severity_for(54) is Severity.INFO
+
+
+def test_news_off_drops_alerts_and_held_news(db, rules, prefs):
+    prefs.quiet_start, prefs.quiet_end = "23:00", "07:30"
+    sender = FakeSender()
+    run(notifier(db, rules, prefs, sender, at(2)).deliver(sample_alerts()))  # important held for the morning
+    assert db.deferred_count() == 1
+    prefs.news_enabled = False
+    sent = len(sender.sent)
+    run(notifier(db, rules, prefs, sender, at(12)).deliver(sample_alerts()))
+    assert run(notifier(db, rules, prefs, sender, at(12)).flush_deferred()) == 0
+    assert len(sender.sent) == sent and db.deferred_count() == 0  # nothing new, held news dropped
+    run(notifier(db, rules, prefs, sender, at(12)).send_text("💸 report"))
+    assert sender.sent[-1][1] == "💸 report"  # service messages still come

@@ -55,3 +55,29 @@ def test_app_processes_simulated_news(tmp_path, monkeypatch):
     metrics = app.metrics.render()
     assert "tripwire_alerts_urgent_total" in metrics and "rate_limited" not in metrics
     app.db.close()
+
+
+def test_weekly_costs_report_once_a_week(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    monkeypatch.setattr("tripwire.delivery.notifier.MIN_INTERVAL", 0.0)
+    settings = load_settings({"TELEGRAM_BOT_TOKEN": "000:fake", "TELEGRAM_OWNER_ID": "1", "DATA_DIR": str(tmp_path),
+                              "PROFILE_FILE": str(ROOT / "config" / "profile.example.toml"), "SIMULATION": "true"})
+    app = App(settings)
+    sender = FakeSender()
+    app.notifier.sender = sender
+    now = datetime.now()
+    app.prefs.update(lambda p: setattr(p, "cost_weekly_day", (now.weekday() + 1) % 7))
+    run(app.costs_weekly())
+    assert sender.sent == []  # not today
+    app.prefs.update(lambda p: (setattr(p, "cost_weekly_day", now.weekday()), setattr(p, "cost_weekly_time", "00:00")))
+    run(app.costs_weekly())
+    run(app.costs_weekly())
+    assert len(sender.sent) == 1 and "Витрати на ШІ за тиждень" in sender.sent[0][0] and sender.sent[0][1] is True
+
+    async def close():
+        await app.http.aclose()
+        await app.tg_http.aclose()
+
+    run(close())
+    app.db.close()

@@ -175,3 +175,49 @@ def test_bottom_menu_buttons_open_sections(db, rules):
     assert "keyboard" in tg.sent[-1][2]  # an unknown text brings the bottom menu back
     reply = run(bot.handle_command("/menu"))
     assert reply.markup()["keyboard"] and "🏠 Меню" in reply.text
+
+
+def test_news_off_and_on(db, rules):
+    bot, tg = controller(db, rules)
+    reply = run(bot.handle_command("/news off"))
+    assert reply.text == texts.NEWS_OFF and bot.prefs.current.news_enabled is False
+    assert "🔕 новини вимкнено" in bot.menu_text()
+    assert "🔕 вимкнено" in bot.settings_view().text
+    assert run(bot.handle_command("/news on")).text == texts.NEWS_ON and bot.prefs.current.news_enabled
+    # the button flips the setting and redraws the screen it was pressed on
+    section = bot.handle_callback_data("news:news")
+    assert bot.prefs.current.news_enabled is False and section.text == texts.MENU_NEWS
+    labels = [b["text"] for row in section.markup()["inline_keyboard"] for b in row]
+    assert "🔔 Увімкнути новини" in labels
+    assert "Налаштування" in bot.handle_callback_data("news:settings").text and bot.prefs.current.news_enabled
+    assert bot.handle_callback_data("news:reply").text == texts.NEWS_OFF
+
+
+def test_costs_command(db, rules, tmp_path):
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    from tripwire.monitoring import usage as usage_log
+
+    log = tmp_path / "usage.jsonl"
+    now = datetime.now(timezone.utc)
+    rows = [("assess_headline", 3, 1000, 100, 0.004), ("translate", 1, 500, 300, 0.002), ("assess_headline", 40, 9, 9, 9)]
+    with log.open("w") as fh:
+        for feature, days_ago, tin, tout, usd in rows:
+            ts = (now - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            fh.write(json.dumps({"v": 1, "ts": ts, "feature": feature, "input_tokens": tin, "output_tokens": tout,
+                                 "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": usd}) + "\n")
+    usage_log.configure(log)
+    try:
+        bot, _ = controller(db, rules)
+        text = run(bot.handle_command("/costs")).text
+        assert "Запитів: 2" in text and "1 500 на вході · 400 на виході" in text and "≈ $0.006" in text
+        assert "• оцінка новин (заголовки): 1 запит, 1 100 токенів, $0.004" in text
+        assert "неповним" not in text  # the log is older than the week
+        assert "Запитів: 2" in run(bot.handle_command("/costs month")).text
+        run(bot.handle_command("/costs weekly off"))
+        assert bot.prefs.current.cost_weekly is False
+    finally:
+        usage_log.configure(None)
+    empty = run(bot.handle_command("/costs")).text
+    assert "Платних запитів не було" in empty and "неповним" in empty

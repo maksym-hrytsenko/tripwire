@@ -143,6 +143,9 @@ class Notifier:
             if prefs.paused:
                 self.metrics.inc("alerts_dropped_paused")
                 continue
+            if not prefs.news_enabled:  # /news off: no news messages at all, service messages still come
+                self.metrics.inc("alerts_dropped_news_off")
+                continue
             if alert.merge_into is not None:
                 await self._merge(alert)
                 continue
@@ -179,6 +182,9 @@ class Notifier:
         """Send one digest with everything held during quiet hours, once they are over."""
         prefs = self.prefs()
         now = self.local_now()
+        if not prefs.news_enabled and self.db.deferred_count():
+            self.db.take_deferred()  # news held before /news off are dropped, not sent once news are back on
+            return 0
         if prefs.paused or prefs.in_quiet_hours(now) or prefs.in_portfolio_quiet_hours(now) \
                 or self.db.deferred_count() == 0:
             return 0

@@ -315,6 +315,7 @@ class App:
                 await self.notifier.flush_deferred()
                 if not self.settings.simulation:
                     await self.impact_weekly()
+                    await self.costs_weekly()
                     await self.send_digests()
                     reminder = review.check(self.db, self.settings.data_dir / "analytics.db")
                     if reminder:
@@ -388,12 +389,23 @@ class App:
                            prefs.impact_thresholds, tz=self.settings.timezone, limit=5)
         await self.notifier.send_text(text, silent=True)
 
+    async def costs_weekly(self) -> None:
+        """Once a week (/costs weekly): tokens and dollars the AI spent in the last 7 days (data/usage.jsonl)."""
+        prefs = self.prefs.current
+        now = datetime.now(ZoneInfo(self.settings.timezone))
+        week = f"{now.isocalendar().year}-W{now.isocalendar().week}"
+        if not prefs.cost_weekly or now.weekday() != prefs.cost_weekly_day \
+                or now.strftime("%H:%M") < prefs.cost_weekly_time or self.db.get_json("costs:weekly") == week:
+            return
+        self.db.set_json("costs:weekly", week)
+        await self.notifier.send_text(self.bot.costs_report("week"), silent=True)
+
     async def send_digests(self) -> None:
         """Scheduled news digests (/digest): the /news page of the digest's filter, silently."""
         from .bot import digest_commands
 
         prefs = self.prefs.current
-        if prefs.paused or not prefs.digests:
+        if prefs.paused or not prefs.news_enabled or not prefs.digests:
             return
         now = datetime.now(ZoneInfo(self.settings.timezone))
         for i, d in enumerate(prefs.digests):

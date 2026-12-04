@@ -40,8 +40,13 @@ class MenuCommands:
 
     def menu_text(self) -> str:
         p = self.prefs.current
-        return texts.MENU_MAIN.format(state="⏸ на паузі" if p.paused else "▶️ працює",
+        return texts.MENU_MAIN.format(state=self.menu_state(),
                                       assets=", ".join(p.urgent_assets), threshold=p.urgent_event_threshold)
+
+    def menu_state(self) -> str:
+        p = self.prefs.current
+        state = "⏸ на паузі" if p.paused else "▶️ працює"
+        return state if p.news_enabled else state + " · 🔕 новини вимкнено"
 
     def menu_view(self, section: str) -> "Reply":
         from .handlers import Reply
@@ -49,7 +54,7 @@ class MenuCommands:
         p = self.prefs.current
         analytics = [("📈 Аналітика", "webapp:" + self.analytics_url)] if getattr(self, "analytics_url", None) else []
         if section == "main":
-            state = "⏸ на паузі" if p.paused else "▶️ працює"
+            state = self.menu_state()
             text = texts.MENU_MAIN.format(state=state, assets=", ".join(p.urgent_assets),
                                           threshold=p.urgent_event_threshold)
             keyboard = [
@@ -72,7 +77,7 @@ class MenuCommands:
                 [("За 24 год", "cmd:news 24h"), ("Сьогодні", "cmd:news today"), ("Тиждень", "cmd:news week")],
                 [("💼 Про портфель", "cmd:news week portfolio"), ("⚡ Із рухом ринку", "cmd:news week impact")],
                 [("🗂 Теми", "nav:topics"), ("📡 Джерела", "nav:sources")],
-                [("🗞 Добірки за розкладом", "cmd:digest")]])
+                [("🗞 Добірки за розкладом", "cmd:digest"), self.news_toggle_button("news")]])
         if section == "report":
             reply = self.cmd_report("month") if getattr(self, "impact", None) is not None else Reply(texts.IMPACT_OFF)
             return reply

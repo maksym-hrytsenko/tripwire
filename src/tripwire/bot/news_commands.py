@@ -26,6 +26,9 @@ class NewsCommands:
     def cmd_news(self, args: str):
         from .handlers import Reply
 
+        switch = args.lower().strip()
+        if switch in ("off", "on", "вимк", "увімк"):
+            return self.set_news_enabled(switch in ("on", "увімк"))
         if self.news is None:
             return Reply("Архів новин недоступний.")
         f = NewsFilter()
@@ -47,6 +50,17 @@ class NewsCommands:
             else:
                 raise ValueError("Формат: /news [today|24h|week] [urgent|important|all] [portfolio] [impact] [тема]")
         return self.news_page(f)
+
+    def set_news_enabled(self, on: bool):
+        from .handlers import Reply
+
+        self.prefs.update(lambda p: setattr(p, "news_enabled", on))
+        return Reply(texts.NEWS_ON if on else texts.NEWS_OFF, [[self.news_toggle_button("reply")]])
+
+    def news_toggle_button(self, back: str = "settings") -> tuple[str, str]:
+        """A button that flips news on/off and redraws `back`: settings, news (the menu section) or reply."""
+        label = "🔕 Вимкнути новини" if self.prefs.current.news_enabled else "🔔 Увімкнути новини"
+        return label, f"news:{back}"
 
     def news_page(self, f: NewsFilter):
         from .handlers import Reply

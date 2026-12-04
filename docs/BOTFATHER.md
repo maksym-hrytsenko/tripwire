@@ -114,6 +114,7 @@ thresholds - Пороги важливості
 quiet - Тихі години
 assets - Мої активи
 lang - Мова сповіщень
+costs - Витрати на ШІ: токени й гроші
 pause - Призупинити сповіщення
 resume - Відновити сповіщення
 test - Пробне сповіщення
@@ -142,19 +143,11 @@ help - Довідка
 
 ## Крок 7. Аватар
 
-```
-/setuserpic
-```
+Аватар уже встановлено через Bot API (`setMyProfilePhoto`, 4.12.2026): натягнута нитка-«розтяжка», яку перетинає різке падіння графіка, у точці перетину червоний спалах; [docs/img/avatar.png](img/avatar.png).
 
-Оберіть бота й надішліть квадратне зображення (640×640, PNG/JPG).
+![Аватар Tripwire](img/avatar.png)
 
-**Ідея аватара:** темно-синє тло; тонка горизонтальна натягнута нитка-«розтяжка» через центр, у точці натягу маленький червоний спалах-ромб; під ниткою ледь помітна лінія біржового графіка з різким падінням. Мінімалізм, без тексту, читається в маленькому кружечку. Палітра: #0B1F3A (тло), #E8EDF2 (нитка), #E5484D (спалах).
-
-Промпт для генератора зображень:
-
-```
-Minimal flat app icon, dark navy background (#0B1F3A), a thin taut horizontal wire across the center in off-white, a small red diamond-shaped spark where the wire is triggered, a faint stock chart line beneath with a sharp drop, no text, centered, high contrast, readable at small size, square 640x640
-```
+Замінити його: BotFather → `/setuserpic` → вибрати бота → надіслати квадратну картинку (640×640, PNG/JPG).
 
 ## Крок 8. Перевірка
 

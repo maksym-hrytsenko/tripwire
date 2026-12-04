@@ -24,6 +24,7 @@ from .urgent_commands import UrgentCommands
 from .analytics_commands import AnalyticsCommands
 from .report_commands import ReportCommands
 from .menu import MenuCommands
+from .costs_commands import CostsCommands
 from .digest_commands import DigestCommands
 from .news_commands import NewsCommands
 from .tax_commands import TaxCommands
@@ -62,7 +63,7 @@ class Reply:
         return {"inline_keyboard": [[button(label, data) for label, data in row] for row in self.keyboard]}
 
 
-class BotController(DigestCommands, MenuCommands, ReportCommands, AnalyticsCommands, BrokerCommands, ChartCommands, UrgentCommands, NewsCommands, PortfolioCommands,
+class BotController(CostsCommands, DigestCommands, MenuCommands, ReportCommands, AnalyticsCommands, BrokerCommands, ChartCommands, UrgentCommands, NewsCommands, PortfolioCommands,
                     TaxCommands):
     def __init__(
         self,
@@ -217,6 +218,8 @@ class BotController(DigestCommands, MenuCommands, ReportCommands, AnalyticsComma
         text = (
             "<b>⚙️ Налаштування</b>\n\n"
             f"Стан: {'⏸ на паузі' if p.paused else '▶️ працює'}\n"
+            f"Новини (термінові, портфель, добірки): {'увімкнено' if p.news_enabled else '🔕 вимкнено'} (/news off|on)\n"
+            f"Звіт про витрати ШІ: {'щотижня' if p.cost_weekly else 'вимкнено'} (/costs)\n"
             f"Термінові: події, що рухають {esc(', '.join(p.urgent_assets))}, поріг {p.urgent_event_threshold}, "
             f"без лімітів кількості (/urgent)\n"
             f"Архів /news: 🔴 ≥ {p.urgent_threshold}, 🟠 ≥ {p.important_threshold} (/thresholds)\n"
@@ -235,6 +238,7 @@ class BotController(DigestCommands, MenuCommands, ReportCommands, AnalyticsComma
             [("⚡ Термінові", "menu:urgent"), ("🗂 Теми", "menu:topics"), ("📡 Джерела", "menu:sources")],
             [("🌙 Тихі години вкл/викл", "toggle:quiet"), ("🌐 Мова", "menu:lang")],
             [("▶️ Відновити" if p.paused else "⏸ Пауза", "toggle:pause"), ("🤖 ШІ вкл/викл", "toggle:ai")],
+            [self.news_toggle_button(), ("💸 Витрати ШІ", "cmd:costs")],
         ]
         if self.analytics_url:
             keyboard.append([("📈 Відкрити аналітику", "webapp:" + self.analytics_url)])
@@ -528,6 +532,9 @@ class BotController(DigestCommands, MenuCommands, ReportCommands, AnalyticsComma
                 done = Reply("Список змінився, ось новий.")
             fresh = self._urgent_learn("")  # the list is redrawn, so the numbers on the buttons stay right
             return Reply(done.text + "\n\n" + fresh.text, fresh.keyboard)
+        if kind == "news" and value in ("settings", "news", "reply"):
+            reply = self.set_news_enabled(not self.prefs.current.news_enabled)
+            return reply if value == "reply" else self.menu_view(value)
         if kind == "toggle":
             field = {"quiet": "quiet_enabled", "pause": "paused", "ai": "ai_enabled"}.get(value)
             if field:

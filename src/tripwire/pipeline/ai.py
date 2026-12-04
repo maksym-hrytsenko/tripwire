@@ -18,6 +18,7 @@ import anthropic
 
 from ..models import AiResult, Affects, NewsItem, RuleResult
 from ..preferences import Preferences
+from ..monitoring import usage as usage_log
 from ..storage.db import Database
 
 log = logging.getLogger(__name__)
@@ -351,6 +352,7 @@ class AiAssessor:
             return None
         cost = estimate_cost(self.model, response.usage)
         self._db.ai_spend_add(self._today(), cost)
+        usage_log.record("verify_urgent", model=self.model, usage=response.usage, cost_usd=cost)
         self.stats.calls += 1
         data = parse_response(response)
         if data is None:
@@ -393,6 +395,8 @@ class AiAssessor:
 
         cost = estimate_cost(self.model, response.usage)
         self._db.ai_spend_add(self._today(), cost)
+        usage_log.record("assess_headline" if self.headline_only else "assess", model=self.model,
+                         usage=response.usage, cost_usd=cost)
         self.stats.calls += 1
         data = parse_response(response)
         if data is None:

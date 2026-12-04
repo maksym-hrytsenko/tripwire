@@ -18,6 +18,7 @@ from typing import Any
 import anthropic
 import httpx
 
+from ..monitoring import usage as usage_log
 from ..pipeline.ai import FALLBACK_BETA, FALLBACK_MODELS, estimate_cost
 from ..storage.db import Database
 
@@ -102,7 +103,10 @@ class Translator:
         except Exception as exc:
             log.warning("translation failed", extra={"error": type(exc).__name__})
             raise TranslationUnavailable("сервіс перекладу зараз недоступний") from None
-        self._db.ai_spend_add(day, estimate_cost(self.model, getattr(response, "usage", None)))
+        cost = estimate_cost(self.model, getattr(response, "usage", None))
+        self._db.ai_spend_add(day, cost)
+        usage_log.record("translate_full" if full else "translate", model=self.model,
+                         usage=getattr(response, "usage", None), cost_usd=cost)
         if getattr(response, "stop_reason", None) == "refusal":
             raise TranslationUnavailable("модель відмовилась перекладати цей текст")
         out = "".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text").strip()

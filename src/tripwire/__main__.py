@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 
 from .config import ConfigError, Settings, load_dotenv, load_settings
+from .monitoring import usage as usage_log
 from .monitoring.logging import setup_logging
 
 
@@ -25,6 +26,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     from .app import App
 
     settings = load_settings()
+    # Real money even in simulation mode, so always the main data dir (monitoring/usage.py).
+    usage_log.configure(settings.data_dir / "usage.jsonl")
     if args.simulation:
         settings = Settings(**{**settings.__dict__, "simulation": True, "data_dir": settings.data_dir / "simulation"})
     setup_logging(settings.log_level, settings.log_format, settings.secrets())

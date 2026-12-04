@@ -77,6 +77,13 @@ class Preferences:
     portfolio_push_enabled: bool = True
     portfolio_push_threshold: int = 90
     portfolio_push_min_weight: float = 10.0
+    # News messages on/off (/news off): urgent alerts, portfolio pushes, digests. Unlike /pause, service messages
+    # (spend report, tax and broker reminders, price targets) still arrive; news are still collected for /news.
+    news_enabled: bool = True
+    # Weekly AI spend report (/costs): tokens and estimated dollars from data/usage.jsonl.
+    cost_weekly: bool = True
+    cost_weekly_day: int = 0  # 0 = Monday
+    cost_weekly_time: str = "09:00"
 
     # --- derived helpers -------------------------------------------------
 
@@ -161,6 +168,9 @@ class Preferences:
             raise ValueError("urgent_merge_hours must be 0..48")
         if not 0 <= self.portfolio_push_min_weight <= 100:
             raise ValueError("portfolio_push_min_weight must be 0..100")
+        if not 0 <= self.cost_weekly_day <= 6:
+            raise ValueError("cost_weekly_day must be 0..6 (0 = Monday)")
+        parse_hhmm(self.cost_weekly_time)
         if not all(isinstance(c, str) and ASSET_SPEC.fullmatch(c) for c in self.urgent_assets):
             raise ValueError("urgent_assets must be tickers like BTC, NVDA or SOL:crypto")
 

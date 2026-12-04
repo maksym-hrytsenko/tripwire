@@ -84,6 +84,27 @@
 | Claude Haiku 5.5 | ≈ $1.5–9/міс | добра для класифікації й короткого переказу | 1–3 с | найкраще співвідношення ціни |
 | Claude Opus 5.5 (`effort=low`) | ≈ $55–90/міс | найточніша оцінка впливу | 2–8 с | найвища якість |
 
+## Журнал витрат (usage.jsonl)
+
+Кожен платний виклик API дописує один JSON-рядок у `data/usage.jsonl` (на сервері `/home/bot/tripwire/data/usage.jsonl`): токени на вході й виході, кеш, модель і оцінку вартості в доларах. Формат однаковий у всіх проєктах на сервері (tripwire, jobradar, english-telegram-bot-v2) і описаний у `src/tripwire/monitoring/usage.py`; поле `feature` показує, на що пішли токени (`assess`, `assess_headline`, `verify_urgent`, `translate`, `translate_full`). Журнал вмикається лише під час запуску бота, тести нічого не записують. Помилка запису не заважає роботі бота.
+
+```sh
+# останні виклики
+tail -n 20 /home/bot/tripwire/data/usage.jsonl
+# витрати за сьогодні по проєктах (усі проєкти разом)
+cat /home/bot/*/data/usage.jsonl | jq -s --arg d "$(date -u +%F)" 'map(select(.ts | startswith($d)))
+  | group_by(.project) | map({project: .[0].project, calls: length,
+    tokens_in: (map(.input_tokens) | add), tokens_out: (map(.output_tokens) | add), usd: (map(.cost_usd) | add)})'
+# на що саме йдуть токени в цьому проєкті
+jq -s 'group_by(.feature) | map({feature: .[0].feature, calls: length, usd: (map(.cost_usd) | add)})' /home/bot/tripwire/data/usage.jsonl
+```
+
+Вартість — оцінка за цінами з коду; точні суми показує Anthropic Console (Usage).
+
+### Звіт у боті: `/costs`
+
+`/costs` показує за останні 7 днів (`/costs month` — за 30): кількість запитів, токени на вході й виході, кеш і оцінку в доларах, а також на що вони пішли (оцінка новин, перевірка термінових, переклад). Щопонеділка о 09:00 (за часовим поясом бота) такий звіт за тиждень приходить сам, тихо; `/costs weekly off|on` вимикає чи вмикає його (налаштування `cost_weekly`, `cost_weekly_day`, `cost_weekly_time`). Звіт читає той самий `data/usage.jsonl`, тож рахує лише виклики від часу, коли з'явився журнал; про неповний період бот пише в самому звіті. Пауза (`/pause`) зупиняє й цей звіт, вимкнені новини (`/news off`) — ні.
+
 ## Рішення
 
 - **API потрібен** для української мови й оцінки впливу.
