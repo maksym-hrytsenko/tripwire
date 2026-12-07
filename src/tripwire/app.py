@@ -34,6 +34,7 @@ from .delivery.telegram import TelegramClient, TelegramError
 from .market.assets import AssetCatalog
 from .market.alert_impact import AlertImpact
 from .market.feedback import MarketFeedback
+from .market.price_watch import PriceWatch, format_moves, likely_causes
 from .market.prices import (
     BinanceProvider,
     ProviderRouter,
@@ -154,7 +155,10 @@ class App:
             self.translator = Translator.create(settings.anthropic_api_key or "", self.db, model=settings.llm_model,
                                                 daily_budget_usd=settings.ai_daily_budget_usd, http=self.http)
         self.impact = None
+        self.price_watch = None
         if self.market is not None:
+            if not settings.simulation:
+                self.price_watch = PriceWatch(self.db, self.price_router)
             self.impact = AlertImpact(self.db, self.price_router, lambda: self.prefs.current.impact_thresholds)
             self.notifier.on_urgent = self._track_impact
         self.bot = BotController(
@@ -346,6 +350,29 @@ class App:
                 log.exception("market loop failed")
             await self._sleep(60)
 
+    async def price_loop(self) -> None:
+        """Once a minute: a sharp move of a watched asset is urgent by itself, whatever caused it."""
+        assert self.price_watch is not None
+        while not self._stop.is_set():
+            try:
+                await self.check_prices()
+            except Exception:
+                log.exception("price watch failed")
+            await self._sleep(60)
+
+    async def check_prices(self) -> int:
+        prefs = self.prefs.current
+        if not prefs.urgent_enabled or not prefs.price_alerts:
+            return 0
+        moves = await self.price_watch.check(self.urgent.watched(prefs.urgent_assets), prefs.price_thresholds)
+        if not moves:
+            return 0
+        now = datetime.now(timezone.utc)
+        text = format_moves(moves, likely_causes(self.db, self.urgent, moves, now), tz=self.settings.timezone)
+        if await self.notifier.send_price_alert(text, asset=moves[0].symbol, at=now):
+            self.price_watch.commit(moves)
+        return len(moves)
+
     def _track_impact(self, alert, sent_at: datetime | None = None) -> None:
         """After an urgent market alert: measure what the price really did (market/alert_impact.py)."""
         if self.impact is None or alert.channel != "market" or not alert.assets:
@@ -534,12 +561,15 @@ class App:
         while not self._stop.is_set():
             try:
                 now = datetime.now(tz)
-                last = self.importer.last_import()
+                last, missing, spans = self.importer.last_import(), self.importer.missing_before(), self.importer.coverage()
                 state = report_reminders.ReminderState.from_dict(self.db.get_json("report_reminders"))
-                kind, state = report_reminders.due(self.prefs.current, now, last.astimezone(tz) if last else None, state)
+                kind, state = report_reminders.due(self.prefs.current, now, last.astimezone(tz) if last else None, state,
+                                                   incomplete=missing is not None)
                 if kind:
-                    start, end = report_reminders.requested_period(now.date())
-                    head = bot_texts.REMINDER_FIRST if kind == "first" else bot_texts.REMINDER_REPEAT
+                    start, end = report_reminders.requested_period(
+                        now.date(), spans[-1][1] if spans else None, incomplete=missing is not None)
+                    head = bot_texts.REMINDER_HISTORY.format(day=missing.strftime("%d.%m.%Y")) if missing else \
+                        bot_texts.REMINDER_FIRST if kind == "first" else bot_texts.REMINDER_REPEAT
                     await self.notifier.send_text(head + bot_texts.report_instructions(start, end), silent=False)
                 self.db.set_json("report_reminders", state.to_dict())
             except Exception:
@@ -607,6 +637,8 @@ class App:
         tasks.append(asyncio.create_task(self.housekeeping_loop(), name="housekeeping"))
         if self.market is not None:
             tasks.append(asyncio.create_task(self.market_loop(), name="market"))
+        if self.price_watch is not None:
+            tasks.append(asyncio.create_task(self.price_loop(), name="price-watch"))
         if self.portfolio is not None and not self.settings.simulation:
             tasks.append(asyncio.create_task(self.portfolio_loop(), name="portfolio"))
         if self.tax is not None and not self.settings.simulation:

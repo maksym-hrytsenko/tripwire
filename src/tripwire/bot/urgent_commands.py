@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import re
 
+from ..market.price_watch import DEFAULT_THRESHOLD
 from ..preferences import ASSET_SPEC, Preferences
 from . import texts
 
@@ -47,6 +48,8 @@ class UrgentCommands:
             self.prefs.update(lambda p: setattr(p, "urgent_merge_hours", value))
             return Reply(f"{texts.SAVED} Інші джерела про ту саму подію протягом {value} год дописуються в перше "
                          "повідомлення.")
+        if action in ("price", "ціна"):
+            return Reply(self._urgent_price(rest))
         if action in ("types", "типи"):
             return Reply(self._urgent_types())
         if action in ("check", "test", "перевірити"):
@@ -113,6 +116,10 @@ class UrgentCommands:
             "",
             "Терміновими можуть бути: " + esc(", ".join(urgent_types)) + ".",
             "Решта лише в /news.",
+            "Різкий рух ціни: " + (", ".join(
+                f"{a.symbol} {p.price_thresholds.get(a.symbol, DEFAULT_THRESHOLD):g}%"
+                for a in self.urgent.watched(p.urgent_assets)) + " (крипта за 4 год, акції за день)"
+                if p.price_alerts else "вимкнено") + " · /urgent price",
         ]
         if p.portfolio_push_enabled:
             lines.append(f"Портфель: лише катастрофа (банкрутство, шахрайство, зупинка торгів…) у прямій позиції "
@@ -121,6 +128,20 @@ class UrgentCommands:
             lines.append("Портфель: автоматично не надсилається.")
         lines += ["", texts.URGENT_USAGE]
         return "\n".join(lines)
+
+    def _urgent_price(self, rest: str) -> str:
+        """/urgent price on|off · /urgent price BTC 5"""
+        usage = "Формат: /urgent price on|off · /urgent price BTC 5 (відсотків, 1–50)"
+        if rest.lower() in ("on", "off"):
+            self.prefs.update(lambda p: setattr(p, "price_alerts", rest.lower() == "on"))
+            return texts.SAVED + (" Різкі рухи ціни надсилатиму." if rest.lower() == "on" else
+                                  " Різкі рухи ціни не надсилатиму.")
+        match = re.fullmatch(r"([A-Za-z0-9.\-]{1,12})\s+(\d{1,2}(?:[.,]\d)?)\s?%?", rest)
+        if not match or not 1 <= float(match[2].replace(",", ".")) <= 50:
+            raise ValueError(usage)
+        symbol, value = match[1].upper(), float(match[2].replace(",", "."))
+        self.prefs.update(lambda p: p.price_thresholds.__setitem__(symbol, value))
+        return f"{texts.SAVED} {esc(symbol)}: повідомлення про рух ціни від {value:g}%."
 
     def _urgent_assets(self, action: str, rest: str) -> str:
         specs = []

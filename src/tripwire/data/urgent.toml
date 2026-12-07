@@ -300,6 +300,32 @@ patterns = [
   "(usdt|tether|usdc|dai|ust|usde|fdusd|tusd|busd) (\\w+ ){0,3}(falls?|fell|drops?|dropped|slips?|slipped|plunges?|plunged|crash\\w*|sinks?|sank) (\\w+ ){0,3}(below|under|to) \\$?(1|0\\.\\d+)",
 ]
 
+[types.crypto_cryptography]
+# December 2026: AI labs found weaknesses in cryptography, the NSA warned, BTC fell from $60k to $42k. The first
+# headlines name no coin at all, hence standalone; warnings are the event itself, hence warning.
+label_uk = "Загроза криптографії блокчейнів"
+scope = "crypto"
+base = 80
+urgent = true
+standalone = true
+warning = true
+subject = "cryptography"
+why = "Новини про вразливість криптографії у грудні 2026 ішли разом з падінням BTC на 30 % за три дні (один випадок)."
+patterns = [
+  "(crack(s|ed|ing)?|br(eaks?|oke|oken|eaking)|defeat(s|ed)?|compromis(es|ed)) (\\S+ ){0,4}(encryption|cryptograph\\w+|rsa(-?\\d+)?|ecdsa|secp256k1|elliptic[- ]curves?|sha-?256)",
+  "(encryption|cryptograph(y|ic)|rsa(-?\\d+)?|ecdsa|secp256k1|bn254|bls12-381|elliptic[- ]curves?) (\\S+ ){0,6}(cracked|broken|compromised|insecure|no longer (\\w+ )?(safe|secure|trusted)|is weak)",
+  "(finds?|found|discover(s|ed|ies)?|reveal(s|ed)?|disclos(es|ed|ures?)|uncover(s|ed)?) (\\S+ ){0,6}(weakness(es)?|vulnerabilit(y|ies)|flaws?|attacks?|breakthrough) (\\S+ ){0,5}(encryption|cryptograph\\w+|elliptic[- ]curves?|signatures)",
+  "(discover(s|ed|ies)|disclosures?|findings|breakthroughs?) (\\S+ ){0,4}(affects?|threatens?|triggered|undermines?) (\\S+ ){0,4}(encryption|cryptograph\\w+)",
+  "(nsa|cisa|nist|white house|u\\.?s\\.? government|us standards body|bank of england|ecb|federal reserve) (\\S+ ){0,3}(urges?|warns?|orders?|tells?|weighs) (\\S+ ){0,8}(post-?quantum|quantum-(resistant|safe|secure)|encryption|cryptograph\\w+)",
+  "(anthropic|openai|google|deepmind) (\\S+ ){0,4}(to announce|announces?|issues?|say|says) (\\S+ ){0,8}(encryption|cryptograph\\w+)",
+]
+exclude = [
+  "not (been )?(broken|cracked|compromised)", "no (evidence|proof|immediate|need|real)", "(are|is|remains?|appears?|appear) (\\w+ )?(safe|secure)",
+  "does not (appear to )?affect", "did not", "don['’]t", "denies", "roadmaps?", "upgrades?", "testnet", "downplay\\w*", "marketing",
+  "lacks?", "how", "why", "what if", "if", "should you", "podcast", "stocks?", "shares?", "etfs?", "raises? \\$\\S+", "weekly", "hodler", "state of crypto",
+  "unpacking", "pushes? back", "ahead of the evidence",
+]
+
 [types.crypto_policy]
 label_uk = "Державна політика США щодо крипти"
 scope = "crypto"

@@ -67,7 +67,10 @@ def format_preview(p: Preview) -> str:
     for start, end in p.gaps:
         problems.append(f"немає виписки за {d(start)} – {d(end)}"
                         + (" (позиції сходяться, тож операцій там, найімовірніше, не було)" if not p.mismatches else ""))
-    if p.mismatches:
+    if p.missing_before:
+        problems.append(texts.HISTORY_MISSING.format(day=d(p.missing_before))
+                        + f" (не сходиться позицій: {len(p.mismatches)})")
+    elif p.mismatches:
         problems.append("кількість не збігається з позиціями брокера: " + "; ".join(p.mismatches[:6]))
     if p.unmatched_sales:
         problems.append("продажі без відповідних покупок (бракує старішої виписки): " + ", ".join(p.unmatched_sales[:6]))
@@ -137,7 +140,10 @@ class BrokerCommands:
             lines.append(f"Додано в портфель: {esc(', '.join(result.holdings_added))}")
         if result.weights_updated:
             lines.append("Частки портфеля оновлено за позиціями з виписки.")
-        lines.append("Нагадування про звіт цього місяця вимкнено. Далі: /lots · /whatif · /chart")
+        if result.missing_before:
+            lines.append("⚠️ " + texts.HISTORY_MISSING.format(day=d(result.missing_before)) + ".")
+        else:
+            lines.append("Нагадування про звіт цього місяця вимкнено. Далі: /lots · /whatif · /chart")
         return Reply("\n".join(lines))
 
     def cmd_files(self, args: str):
@@ -174,7 +180,10 @@ class BrokerCommands:
             self.prefs.update(change)
         p = self.prefs.current
         state = "увімкнено" if p.report_reminder_enabled else "вимкнено"
-        start, end = reminders.requested_period(date.today())
+        spans = self.importer.coverage() if self.importer else []
+        start, end = reminders.requested_period(
+            date.today(), spans[-1][1] if spans else None,
+            incomplete=self.importer is not None and self.importer.missing_before() is not None)
         return Reply(
             f"🔔 Нагадування про звіт брокера: <b>{state}</b>. {p.report_reminder_day} числа о {p.report_reminder_time}, "
             f"повтор {p.report_reminder_repeat_day} числа, далі щотижня, не більше {p.report_reminder_max} на місяць; "

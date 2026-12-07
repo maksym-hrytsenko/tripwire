@@ -68,7 +68,7 @@ Deployment (Docker or systemd): [docs/DEPLOY.md](docs/DEPLOY.md). The bot answer
 
 ## Tests
 
-224 tests (pytest) cover filters, de-duplication, urgent-event merging, market reaction measurement, tax rules, broker import and bot commands, without network access.
+231 tests (pytest) cover filters, de-duplication, urgent-event merging, market reaction measurement, tax rules, broker import and bot commands, without network access.
 
 ## Documentation
 

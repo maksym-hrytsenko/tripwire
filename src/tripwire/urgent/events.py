@@ -88,6 +88,9 @@ class EventType:
     amount: bool = False  # the $ amount raises the score (hacks, sales)
     minor: bool = False  # without a major player the event does not move the market
     history: TypeHistory = TypeHistory()
+    standalone: bool = False  # crypto scope: the patterns alone make it about crypto, no crypto word needed
+    warning: bool = False  # the event is a warning itself: "urges", "fears", "potential" take no points off
+    subject: str = ""  # one story for the whole market: its fixed entity for merging, whoever is named
     why: str = ""  # what the study found for this type, in one sentence (the "why urgent" line)
 
 
@@ -167,6 +170,8 @@ class EventClassifier:
                 patterns=compile_patterns(spec.get("patterns", [])),
                 amount=bool(spec.get("amount", False)), minor=bool(spec.get("minor", False)),
                 exclude=compile_patterns(spec.get("exclude", [])), why=str(spec.get("why", "")),
+                standalone=bool(spec.get("standalone", False)), warning=bool(spec.get("warning", False)),
+                subject=str(spec.get("subject", "")),
                 history=TypeHistory(int(h.get("moves", 0)), float(h.get("median_move", 0.0)), str(h.get("period", ""))),
             )
         self.important_threshold = self.scoring.get("important_threshold", 45)
@@ -247,7 +252,7 @@ class EventClassifier:
         crypto = self.is_crypto(text)
         best: tuple[int, EventType, str, list[str]] | None = None
         for t in self.types.values():
-            if t.scope == "crypto" and not crypto:
+            if t.scope == "crypto" and not crypto and not t.standalone:
                 continue
             if any(p.search(text) for p in t.exclude):
                 continue
@@ -289,6 +294,8 @@ class EventClassifier:
         ):
             if name in crypto_only and etype.scope != "crypto":
                 continue
+            if name == "speculation" and etype.warning:
+                continue
             if name == "speculation" and etype.amount and amount >= 1e9 and any(p.search(text) for p in self.major):
                 continue  # "possible $1.5B Binance hack": first reports of a huge hack are hedged, still urgent
             if any(p.search(text) for p in patterns):
@@ -310,4 +317,5 @@ class EventClassifier:
         if any(p.search(text) for p in self.opinion):
             score += s.get("opinion", -45)
             reasons.append("opinion")
-        return EventSignal(etype, max(0, min(100, score)), assets, amount, entity_of(text), reasons)
+        return EventSignal(etype, max(0, min(100, score)), assets, amount,
+                           etype.subject or entity_of(text), reasons)

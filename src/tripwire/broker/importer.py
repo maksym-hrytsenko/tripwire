@@ -43,6 +43,7 @@ class Preview:
     mismatches: list[str] = field(default_factory=list)  # broker's positions vs our lots at period end
     unmatched_sales: list[str] = field(default_factory=list)
     new_tickers: list[str] = field(default_factory=list)
+    missing_before: date | None = None  # the records hold less than the broker: purchases before this day are unknown
 
     @property
     def total_new(self) -> int:
@@ -55,6 +56,7 @@ class CommitResult:
     holdings_added: list[str]
     weights_updated: bool
     coverage: list[tuple[date, date]]
+    missing_before: date | None = None  # purchases before this day are still missing (see BrokerImporter.missing_before)
 
 
 def _dedupe_key(kind: str, item: Any) -> tuple | None:
@@ -100,6 +102,25 @@ class BrokerImporter:
     def last_import(self) -> datetime | None:
         stamps = [datetime.fromisoformat(c["imported_at"]) for c in self.store.get("coverage", [])]
         return max(stamps) if stamps else None
+
+    def missing_before(self) -> date | None:
+        """The first covered day, while the broker's latest positions are larger than the recorded purchases give:
+        the statements from before that day were never imported. None when everything matches."""
+        saved = self.store.get("broker_positions")
+        spans = self.coverage()
+        if not saved or not spans:
+            return None
+        reported = {t: Decimal(q) for t, q in saved["quantities"].items()}
+        pairs = differences(reported, date.fromisoformat(saved["end"]), self.stored("lots"), self.stored("sales"),
+                            self.stored("splits"))
+        return spans[0][0] if any(theirs > ours for _, theirs, ours in pairs) else None
+
+    def remember_positions(self, batch: ImportBatch) -> None:
+        """Keep the broker's newest positions, so the history can be checked again after older statements arrive."""
+        saved = self.store.get("broker_positions")
+        if batch.positions and batch.period_end and (not saved or batch.period_end.isoformat() >= saved["end"]):
+            self.store.set("broker_positions", {"end": batch.period_end.isoformat(),
+                                                "quantities": {p.ticker: str(p.quantity) for p in batch.positions}})
 
     # --- staging -------------------------------------------------------------------------
 
@@ -165,15 +186,10 @@ class BrokerImporter:
         preview.unmatched_sales = sorted({f"{r.sale.ticker} {r.sale.sold.isoformat()}" for r in results if r.unmatched > QTY_EPS})
         # Broker's open positions at the end of the statement vs what our records give.
         if full.positions and full.period_end:
-            cut = full.period_end
-            held = positions([l for l in lots if l.acquired <= cut], [s for s in sales if s.sold <= cut],
-                             [s for s in splits if s.day <= cut])
-            reported = {p.ticker: p for p in full.positions}
-            for ticker in sorted(set(reported) | {t for t, p in held.items() if p.quantity > QTY_EPS}):
-                ours = held.get(ticker).quantity if ticker in held else Decimal(0)
-                theirs = reported[ticker].quantity if ticker in reported else Decimal(0)
-                if abs(ours - theirs) > Decimal("0.0001"):
-                    preview.mismatches.append(f"{ticker}: у виписці {_q(theirs)}, за операціями {_q(ours)}")
+            pairs = differences({p.ticker: p.quantity for p in full.positions}, full.period_end, lots, sales, splits)
+            preview.mismatches = [f"{t}: у виписці {_q(theirs)}, за операціями {_q(ours)}" for t, theirs, ours in pairs]
+            if pairs and all(theirs > ours for _, theirs, ours in pairs):
+                preview.missing_before = spans[0][0]
 
     # --- commit ---------------------------------------------------------------------------
 
@@ -199,8 +215,9 @@ class BrokerImporter:
                          "source": batch.source, "sha256": entry["sha256"], "imported_at": now.isoformat()})
         self.store.set("coverage", coverage)
         self.store.set("pending_imports", pending)
+        self.remember_positions(batch)
         holdings_added, weights = self._sync_portfolio(batch)
-        return CommitResult(added, holdings_added, weights, self.coverage())
+        return CommitResult(added, holdings_added, weights, self.coverage(), self.missing_before())
 
     def cancel(self, pending_id: str) -> bool:
         pending = self.store.get("pending_imports", {})
@@ -260,6 +277,20 @@ class BrokerImporter:
         if self.files_dir is None:
             raise FileNotFoundError(sha)
         return self.store.decrypt((self.files_dir / f"{sha[:16]}.enc").read_bytes())
+
+
+def differences(reported: dict[str, Decimal], end: date, lots: list[Lot], sales: list[Sale],
+                splits: list[Split]) -> list[tuple[str, Decimal, Decimal]]:
+    """(ticker, broker's quantity, ours) where the broker's positions on `end` differ from the recorded operations."""
+    held = positions([l for l in lots if l.acquired <= end], [s for s in sales if s.sold <= end],
+                     [s for s in splits if s.day <= end])
+    out = []
+    for ticker in sorted(set(reported) | {t for t, p in held.items() if p.quantity > QTY_EPS}):
+        ours = held[ticker].quantity if ticker in held else Decimal(0)
+        theirs = reported.get(ticker, Decimal(0))
+        if abs(ours - theirs) > Decimal("0.0001"):
+            out.append((ticker, theirs, ours))
+    return out
 
 
 def _q(value: Decimal) -> str:

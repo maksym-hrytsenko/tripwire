@@ -234,7 +234,7 @@ id = "coindesk"
 name = "CoinDesk"
 kind = "rss"
 url = "https://www.coindesk.com/arc/outboundfeeds/rss/"
-interval = 60
+interval = 120  # every second poll at 60 s got 429 Too Many Requests
 group = "crypto"
 
 [[source]]

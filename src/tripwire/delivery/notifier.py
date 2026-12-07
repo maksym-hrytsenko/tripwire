@@ -122,6 +122,29 @@ class Notifier:
             return
         await self._send(text, silent=silent)
 
+    async def send_price_alert(self, text: str, *, asset: str, at: datetime) -> bool:
+        """A sharp price move, under the same switches as urgent news. False: not delivered, try again."""
+        prefs = self.prefs()
+        if prefs.paused or not prefs.news_enabled:
+            return True
+        quiet = prefs.in_quiet_hours(self.local_now())
+        if quiet and prefs.urgent_in_quiet == "hold":
+            self.db.defer({"headline": text.split("\n")[2], "url": "", "severity": Severity.URGENT.key,
+                           "published_at": at.isoformat(), "source": "Ціна"})
+            return True
+        markup = None
+        if self.analytics_url and asset in ("BTC", "ETH", "NVDA"):
+            url = page_url(self.analytics_url, asset=asset, at=int(at.timestamp()))
+            markup = {"inline_keyboard": [[{"text": "📈 Графік", "web_app": {"url": url}}]]}
+        try:
+            await self._send(text, silent=quiet and prefs.urgent_in_quiet == "silent", reply_markup=markup)
+        except Exception:
+            self.metrics.inc("delivery_errors")
+            log.exception("price alert delivery failed")
+            return False
+        self.metrics.inc("price_alerts")
+        return True
+
     def _defer(self, alert: Alert) -> None:
         self.db.defer(
             {

@@ -233,7 +233,39 @@ def test_reminder_skipped_when_imported_early_and_resets_monthly():
     assert reminders.due(prefs, local(6), datetime(2026, 11, 20), old)[0] == "first"
     prefs.report_reminder_enabled = False
     assert reminders.due(prefs, local(6), None, reminders.ReminderState())[0] is None
-    assert reminders.requested_period(date(2026, 12, 6)) == (date(2026, 11, 1), date(2026, 12, 6))
+    today = date(2026, 12, 6)
+    assert reminders.requested_period(today, date(2026, 11, 30)) == (date(2026, 11, 1), today)
+    assert reminders.requested_period(today, date(2026, 8, 31)) == (date(2026, 8, 31), today)  # skipped months
+    assert reminders.requested_period(today) == (None, today)  # nothing imported: the whole history
+    assert reminders.requested_period(today, date(2026, 11, 30), incomplete=True) == (None, today)
+    # an import this month does not end the reminders while older statements are missing
+    prefs.report_reminder_enabled = True
+    assert reminders.due(prefs, local(6), datetime(2026, 12, 2, 9, 0), reminders.ReminderState(), incomplete=True)[0] == "first"
+
+
+def with_position(quantity, *trades, period):
+    return make_pdf([["Statement"],
+                     [f"Created by Trading 212 Markets Ltd., covering from {period[0]} (UTC) to {period[1]} (UTC)."],
+                     ["Invest account - executed trades"], *trades, ["Summary of open positions"],
+                     ["AAPL", "US0378331005", quantity, "250,00 $", "270,00 $", "1,00 $", "1,16", "100,00 EUR"]])
+
+
+def test_missing_older_statement_is_explained_and_resolved(importer):
+    """The broker holds 0.8, November alone bought 0.5: not an error in the file, the older statement is missing."""
+    from tripwire.bot.broker_commands import format_preview
+
+    november = with_position("0,8", BUY, period=("31.10.2026 23:00", "30.11.2026 22:59"))
+    preview = importer.stage(november, "november.pdf")
+    assert len(preview.mismatches) == 1 and preview.missing_before == date(2026, 11, 1)
+    text = format_preview(preview)
+    assert "Файл прочитано правильно" in text and "до 01.11.2026" in text and "у виписці" not in text
+    assert importer.commit(preview.pending_id).missing_before == importer.missing_before() == date(2026, 11, 1)
+
+    older = ["2026-10-05 14:30:00", *BUY[1:3], "899000", "Buy", "0,3", *BUY[6:]]
+    october = with_position("0,3", older, period=("30.09.2026 23:00", "31.10.2026 22:59"))
+    preview = importer.stage(october, "october.pdf")
+    assert not preview.mismatches
+    assert importer.commit(preview.pending_id).missing_before is None and importer.missing_before() is None
 
 
 # --- bot ---------------------------------------------------------------------------------------------

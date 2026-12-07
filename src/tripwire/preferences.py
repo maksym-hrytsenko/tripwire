@@ -70,6 +70,10 @@ class Preferences:
     impact_weekly: bool = True  # a short summary once a week
     impact_weekly_day: int = 0  # 0 = Monday
     impact_weekly_time: str = "09:00"
+    # Sharp moves of the price itself (market/price_watch.py, /urgent price): crypto from the 4-hour high or low,
+    # stocks from the previous close. About 2 alerts a month for BTC at 5 % and 2-3 for ETH at 7 % (2024-2026).
+    price_alerts: bool = True
+    price_thresholds: dict[str, float] = field(default_factory=lambda: {"BTC": 5.0, "ETH": 7.0, "NVDA": 7.0})
     # Scheduled news digests (/digest): {"time": "08:00", "days": "daily|weekdays|weekly", "level": "i|a",
     # "portfolio": bool, "last": "YYYY-MM-DD"}
     digests: list[dict] = field(default_factory=list)
@@ -171,6 +175,8 @@ class Preferences:
         if not 0 <= self.cost_weekly_day <= 6:
             raise ValueError("cost_weekly_day must be 0..6 (0 = Monday)")
         parse_hhmm(self.cost_weekly_time)
+        if not all(isinstance(v, (int, float)) and 1 <= v <= 50 for v in self.price_thresholds.values()):
+            raise ValueError("price_thresholds must be within 1..50 %")
         if not all(isinstance(c, str) and ASSET_SPEC.fullmatch(c) for c in self.urgent_assets):
             raise ValueError("urgent_assets must be tickers like BTC, NVDA or SOL:crypto")
 

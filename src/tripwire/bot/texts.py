@@ -130,17 +130,23 @@ IMPORT_DOWNLOAD_FAILED = "⚠️ Не вдалося завантажити фа
 
 
 def report_instructions(start, end) -> str:
+    """`start` None: the whole history since the account was opened."""
+    since = start.strftime("%d.%m.%Y") if start else "дня відкриття рахунку"
     return (
         "<b>Як отримати звіт у Trading 212</b>\n"
         "1. Застосунок Trading 212 → рахунок Invest → меню (☰ або ⋯) → «Выписки» / «Statements».\n"
         "2. «Выписка по счёту» (Activity statement), формат PDF.\n"
-        f"3. Період: з {start.strftime('%d.%m.%Y')} по {end.strftime('%d.%m.%Y')} (із запасом можна: повтори бот відкидає).\n"
+        f"3. Період: з {since} по {end.strftime('%d.%m.%Y')} (із запасом можна: повтори бот відкидає).\n"
         "4. Створіть звіт і надішліть файл PDF у цей чат (Поділитися → Telegram → бот або «скріпка» в чаті).\n"
         "Назва файлу зазвичай «Activity-Statement-РРРР-ММ-ДД-РРРР-ММ-ДД.pdf»."
     )
 
 
 REMINDER_FIRST = "🔔 <b>Час оновити дані брокера.</b> Згенеруйте звіт за минулий місяць і надішліть його сюди.\n\n"
+REMINDER_HISTORY = ("🔔 <b>Історія покупок неповна:</b> немає операцій до {day}, тож кількість акцій не сходиться з "
+                    "брокером, а лоти й податки неповні. Потрібна виписка за весь час.\n\n")
+HISTORY_MISSING = ("Файл прочитано правильно, але в базі немає покупок до {day}, тому кількість акцій менша, ніж у брокера. "
+                   "Надішліть ще одну виписку: з дня відкриття рахунку по сьогодні. Повтори бот відкине")
 REMINDER_REPEAT = "🔔 Нагадую: звіту брокера цього місяця ще не було. Без нього лоти й податки неповні.\n\n"
 
 CHART_HELP = (
@@ -159,7 +165,7 @@ LEVEL_FIXED = (
 )
 URGENT_USAGE = (
     "Команди: /urgent add NVDA · /urgent add SOL:crypto · /urgent remove ETH · /urgent assets BTC ETH NVDA · "
-    "/urgent threshold 75 · /urgent ai on|off · /urgent merge 6 · /urgent on|off · /urgent types · "
+    "/urgent threshold 75 · /urgent ai on|off · /urgent merge 6 · /urgent on|off · /urgent types · /urgent price BTC 5 · /urgent price on|off · "
     "/urgent check <заголовок> · /urgent learn (зразки з живого зворотного зв'язку)"
 )
 LEARN_HEAD = (
